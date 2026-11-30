@@ -1,0 +1,2025 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  Activity,
+  BarChart3,
+  Bell,
+  Bot,
+  CalendarClock,
+  Camera,
+  Cloud,
+  Droplets,
+  Dumbbell,
+  Flame,
+  Home,
+  Pill,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Scale,
+  Settings,
+  SlidersHorizontal,
+  Smile,
+  Sunrise,
+  TestTube2,
+} from 'lucide-react';
+import type {
+  AppTab,
+  ReminderSettings,
+  SupplementItem,
+  TakenTodayMap,
+} from '@/types/supplement';
+import {
+  DEFAULT_REMINDER_SETTINGS,
+  INITIAL_DEMO_SUPPLEMENTS,
+  buildWeeklyIntakeStats,
+  calculateDailyProgress,
+  createInitialSeedHistory,
+  getTodayDateKey,
+  groupSupplementsBySlot,
+  sortSupplementsChronologically,
+  type IntakeHistoryMap,
+} from '@/lib/supplement-engine';
+import {
+  INITIAL_MORNING_ROUTINES,
+  INITIAL_WATER_STATE,
+  addWaterIntake,
+  createMorningRoutine,
+  undoLastWaterEntry,
+  updateWaterGoal,
+  type MorningRoutineItem,
+  type RoutineCompletedMap,
+  type WaterIntakeState,
+} from '@/lib/wellness-engine';
+import {
+  createBackupPayload,
+  type SupplementBackupPayload,
+} from '@/lib/backup-engine';
+import type { HealthVitalsSnapshot } from '@/lib/health-import-engine';
+import type { BloodworkReport } from '@/lib/bloodwork-engine';
+import {
+  MOOD_LABELS,
+  createInitialSeedFastingDays,
+  createInitialSeedMoodHistory,
+  setDailyMoodEntry,
+  toggleFastingDay,
+  updateFastingProtocolForDay,
+  type FastingDaysMap,
+  type FastingProtocol,
+  type MoodHistoryMap,
+  type MoodLevel,
+} from '@/lib/fasting-mood-engine';
+import {
+  buildWeightOverviewStats,
+  createInitialWeightState,
+  formatWeightKgDE,
+  recordWeightForDay,
+  updateBodyHeight,
+  updateWeightGoal,
+  type WeightTrackerState,
+} from '@/lib/weight-engine';
+import {
+  INITIAL_SPORT_SESSIONS,
+  createSportSession,
+  type SportCategory,
+  type SportCompletedMap,
+  type SportIntensity,
+  type SportSessionItem,
+} from '@/lib/sport-engine';
+import {
+  formatHapticFeedbackMessageDE,
+  triggerHapticFeedback,
+} from '@/lib/haptics-engine';
+import {
+  NEXT_UPCOMING_UPDATE,
+  createInitialUpdateState,
+  type AppUpdateState,
+} from '@/lib/update-engine';
+import PhoneViewportShell from './PhoneViewportShell';
+import BioProgressRing3D from './BioProgressRing3D';
+import HoverActionMenu from './HoverActionMenu';
+import IntakeStatsModule from './IntakeStatsModule';
+import WaterIntakeCard from './WaterIntakeCard';
+import MorningRoutineCard from './MorningRoutineCard';
+import SportPlanCard from './SportPlanCard';
+import WeightControlCard from './WeightControlCard';
+import FastingAndMoodSection from './FastingAndMoodSection';
+import HealthVitalsCard from './HealthVitalsCard';
+import HealthImportModal from './HealthImportModal';
+import BloodworkPhotoImportModal from './BloodworkPhotoImportModal';
+import IntakeTimelineStrip from './IntakeTimelineStrip';
+import SupplementCard3D from './SupplementCard3D';
+import TimelineView from './TimelineView';
+import RemindersView from './RemindersView';
+import SettingsView, { type SettingsSubTab } from './SettingsView';
+import DriveBackupSection from './DriveBackupSection';
+import DualPhotoUploadModal from './DualPhotoUploadModal';
+import PushBannerOverlay from './PushBannerOverlay';
+import EmailPreviewModal from './EmailPreviewModal';
+
+type TodayOverviewTab = 'plan' | 'body' | 'routines' | 'vitals';
+
+const STORAGE_KEYS = {
+  supplements: 'supplement-reminder:v1:supplements',
+  takenPrefix: 'supplement-reminder:v1:taken:',
+  history: 'supplement-reminder:v1:history',
+  settings: 'supplement-reminder:v1:settings',
+  waterPrefix: 'supplement-reminder:v1:water:',
+  waterGoal: 'supplement-reminder:v1:water-goal',
+  routines: 'supplement-reminder:v1:routines',
+  routinesDonePrefix: 'supplement-reminder:v1:routines-done:',
+  sportSessions: 'supplement-reminder:v1:sport-sessions',
+  sportDonePrefix: 'supplement-reminder:v1:sport-done:',
+  healthVitals: 'supplement-reminder:v1:health-vitals',
+  bloodwork: 'supplement-reminder:v1:bloodwork',
+  fastingDays: 'supplement-reminder:v1:fasting-days',
+  moodHistory: 'supplement-reminder:v1:mood-history',
+  weightTracker: 'supplement-reminder:v1:weight-tracker',
+  appUpdate: 'supplement-reminder:v1:app-update',
+};
+
+export default function SupplementReminderApp() {
+  const [activeTab, setActiveTab] = useState<AppTab>('today');
+  const [todayTab, setTodayTab] = useState<TodayOverviewTab>('plan');
+  const [supplements, setSupplements] = useState<SupplementItem[]>(INITIAL_DEMO_SUPPLEMENTS);
+  const [takenToday, setTakenToday] = useState<TakenTodayMap>({});
+  const [historyMap, setHistoryMap] = useState<IntakeHistoryMap>(() =>
+    createInitialSeedHistory()
+  );
+  const [settings, setSettings] = useState<ReminderSettings>(DEFAULT_REMINDER_SETTINGS);
+  const [water, setWater] = useState<WaterIntakeState>(INITIAL_WATER_STATE);
+  const [routines, setRoutines] = useState<MorningRoutineItem[]>(INITIAL_MORNING_ROUTINES);
+  const [routinesCompletedToday, setRoutinesCompletedToday] = useState<RoutineCompletedMap>({});
+  const [sportSessions, setSportSessions] = useState<SportSessionItem[]>(INITIAL_SPORT_SESSIONS);
+  const [sportCompletedToday, setSportCompletedToday] = useState<SportCompletedMap>({});
+  const [healthVitals, setHealthVitals] = useState<HealthVitalsSnapshot | null>(null);
+  const [bloodwork, setBloodwork] = useState<BloodworkReport | null>(null);
+  const [fastingDays, setFastingDays] = useState<FastingDaysMap>(() =>
+    createInitialSeedFastingDays()
+  );
+  const [moodHistory, setMoodHistory] = useState<MoodHistoryMap>(() =>
+    createInitialSeedMoodHistory()
+  );
+  const [weightTracker, setWeightTracker] = useState<WeightTrackerState>(() =>
+    createInitialWeightState()
+  );
+  const [appUpdateState, setAppUpdateState] = useState<AppUpdateState>(() =>
+    createInitialUpdateState()
+  );
+  const [hydrated, setHydrated] = useState(false);
+
+  const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('analytics');
+  const [scanModalOpen, setScanModalOpen] = useState(false);
+  const [bloodworkModalOpen, setBloodworkModalOpen] = useState(false);
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [healthImportModalOpen, setHealthImportModalOpen] = useState(false);
+  const [pushBannerVisible, setPushBannerVisible] = useState(false);
+  const [pushTarget, setPushTarget] = useState<SupplementItem | null>(null);
+  const [reminderFeedback, setReminderFeedback] = useState<string | null>(null);
+
+  const todayKey = useMemo(() => getTodayDateKey(), []);
+
+  // Hydrate from localStorage on mount without synchronous setState in effect body
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      try {
+        const savedSupplements = window.localStorage.getItem(STORAGE_KEYS.supplements);
+        if (savedSupplements) {
+          const parsed = JSON.parse(savedSupplements) as SupplementItem[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setSupplements(parsed);
+          }
+        }
+
+        const savedTaken = window.localStorage.getItem(`${STORAGE_KEYS.takenPrefix}${todayKey}`);
+        if (savedTaken) {
+          const parsedTaken = JSON.parse(savedTaken) as TakenTodayMap;
+          if (parsedTaken && typeof parsedTaken === 'object') {
+            setTakenToday(parsedTaken);
+          }
+        }
+
+        const savedHistory = window.localStorage.getItem(STORAGE_KEYS.history);
+        if (savedHistory) {
+          const parsedHistory = JSON.parse(savedHistory) as IntakeHistoryMap;
+          if (parsedHistory && typeof parsedHistory === 'object') {
+            setHistoryMap(parsedHistory);
+          }
+        }
+
+        const savedSettings = window.localStorage.getItem(STORAGE_KEYS.settings);
+        if (savedSettings) {
+          const parsedSettings = JSON.parse(savedSettings) as Partial<ReminderSettings>;
+          setSettings((prev) => ({ ...prev, ...parsedSettings }));
+        }
+
+        const savedWaterGoalRaw = window.localStorage.getItem(STORAGE_KEYS.waterGoal);
+        const savedWaterRaw = window.localStorage.getItem(`${STORAGE_KEYS.waterPrefix}${todayKey}`);
+        if (savedWaterRaw) {
+          const parsedWater = JSON.parse(savedWaterRaw) as WaterIntakeState;
+          if (parsedWater && typeof parsedWater.intakeMl === 'number') {
+            setWater(parsedWater);
+          }
+        } else if (savedWaterGoalRaw) {
+          const parsedGoal = Number(savedWaterGoalRaw);
+          if (Number.isFinite(parsedGoal)) {
+            setWater((prev) => updateWaterGoal(prev, parsedGoal));
+          }
+        }
+
+        const savedRoutinesRaw = window.localStorage.getItem(STORAGE_KEYS.routines);
+        if (savedRoutinesRaw) {
+          const parsedRoutines = JSON.parse(savedRoutinesRaw) as MorningRoutineItem[];
+          if (Array.isArray(parsedRoutines)) {
+            setRoutines(parsedRoutines);
+          }
+        }
+
+        const savedRoutinesDoneRaw = window.localStorage.getItem(
+          `${STORAGE_KEYS.routinesDonePrefix}${todayKey}`
+        );
+        if (savedRoutinesDoneRaw) {
+          const parsedDone = JSON.parse(savedRoutinesDoneRaw) as RoutineCompletedMap;
+          if (parsedDone && typeof parsedDone === 'object') {
+            setRoutinesCompletedToday(parsedDone);
+          }
+        }
+
+        const savedSportRaw = window.localStorage.getItem(STORAGE_KEYS.sportSessions);
+        if (savedSportRaw) {
+          const parsedSport = JSON.parse(savedSportRaw) as SportSessionItem[];
+          if (Array.isArray(parsedSport)) {
+            setSportSessions(parsedSport);
+          }
+        }
+
+        const savedSportDoneRaw = window.localStorage.getItem(
+          `${STORAGE_KEYS.sportDonePrefix}${todayKey}`
+        );
+        if (savedSportDoneRaw) {
+          const parsedSportDone = JSON.parse(savedSportDoneRaw) as SportCompletedMap;
+          if (parsedSportDone && typeof parsedSportDone === 'object') {
+            setSportCompletedToday(parsedSportDone);
+          }
+        }
+
+        const savedVitalsRaw = window.localStorage.getItem(STORAGE_KEYS.healthVitals);
+        if (savedVitalsRaw) {
+          const parsedVitals = JSON.parse(savedVitalsRaw) as HealthVitalsSnapshot;
+          if (
+            parsedVitals &&
+            typeof parsedVitals === 'object' &&
+            parsedVitals.bloodPressure &&
+            parsedVitals.sleep &&
+            parsedVitals.bloodOxygen &&
+            parsedVitals.heartRate
+          ) {
+            setHealthVitals(parsedVitals);
+          }
+        }
+
+        const savedBloodworkRaw = window.localStorage.getItem(STORAGE_KEYS.bloodwork);
+        if (savedBloodworkRaw) {
+          const parsedBloodwork = JSON.parse(savedBloodworkRaw) as BloodworkReport;
+          if (
+            parsedBloodwork &&
+            typeof parsedBloodwork === 'object' &&
+            Array.isArray(parsedBloodwork.markers)
+          ) {
+            setBloodwork(parsedBloodwork);
+          }
+        }
+
+        const savedFastingRaw = window.localStorage.getItem(STORAGE_KEYS.fastingDays);
+        if (savedFastingRaw) {
+          const parsedFasting = JSON.parse(savedFastingRaw) as FastingDaysMap;
+          if (parsedFasting && typeof parsedFasting === 'object') {
+            setFastingDays(parsedFasting);
+          }
+        }
+
+        const savedMoodRaw = window.localStorage.getItem(STORAGE_KEYS.moodHistory);
+        if (savedMoodRaw) {
+          const parsedMood = JSON.parse(savedMoodRaw) as MoodHistoryMap;
+          if (parsedMood && typeof parsedMood === 'object') {
+            setMoodHistory(parsedMood);
+          }
+        }
+
+        const savedWeightRaw = window.localStorage.getItem(STORAGE_KEYS.weightTracker);
+        if (savedWeightRaw) {
+          const parsedWeight = JSON.parse(savedWeightRaw) as WeightTrackerState;
+          if (
+            parsedWeight &&
+            typeof parsedWeight === 'object' &&
+            typeof parsedWeight.goalKg === 'number' &&
+            parsedWeight.entries
+          ) {
+            setWeightTracker(parsedWeight);
+          }
+        }
+
+        const savedUpdateRaw = window.localStorage.getItem(STORAGE_KEYS.appUpdate);
+        if (savedUpdateRaw) {
+          const parsedUpdate = JSON.parse(savedUpdateRaw) as Partial<AppUpdateState>;
+          if (parsedUpdate && typeof parsedUpdate === 'object') {
+            setAppUpdateState((prev) => ({ ...prev, ...parsedUpdate }));
+          }
+        }
+      } catch {
+        // Ignore malformed storage and keep clean demo defaults
+      } finally {
+        if (active) setHydrated(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [todayKey]);
+
+  // Persist changes after hydration
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.supplements, JSON.stringify(supplements));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [supplements, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(
+        `${STORAGE_KEYS.takenPrefix}${todayKey}`,
+        JSON.stringify(takenToday)
+      );
+      const nextHistory: IntakeHistoryMap = {
+        ...historyMap,
+        [todayKey]: {
+          takenCount: supplements.filter((s) => Boolean(takenToday[s.id])).length,
+          totalCount: supplements.length,
+        },
+      };
+      window.localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(nextHistory));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [takenToday, supplements, todayKey, hydrated, historyMap]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [settings, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(`${STORAGE_KEYS.waterPrefix}${todayKey}`, JSON.stringify(water));
+      window.localStorage.setItem(STORAGE_KEYS.waterGoal, String(water.goalMl));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [water, todayKey, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.routines, JSON.stringify(routines));
+      window.localStorage.setItem(
+        `${STORAGE_KEYS.routinesDonePrefix}${todayKey}`,
+        JSON.stringify(routinesCompletedToday)
+      );
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [routines, routinesCompletedToday, todayKey, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.sportSessions, JSON.stringify(sportSessions));
+      window.localStorage.setItem(
+        `${STORAGE_KEYS.sportDonePrefix}${todayKey}`,
+        JSON.stringify(sportCompletedToday)
+      );
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [sportSessions, sportCompletedToday, todayKey, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      if (healthVitals) {
+        window.localStorage.setItem(
+          STORAGE_KEYS.healthVitals,
+          JSON.stringify(healthVitals)
+        );
+      } else {
+        window.localStorage.removeItem(STORAGE_KEYS.healthVitals);
+      }
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [healthVitals, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      if (bloodwork) {
+        window.localStorage.setItem(STORAGE_KEYS.bloodwork, JSON.stringify(bloodwork));
+      } else {
+        window.localStorage.removeItem(STORAGE_KEYS.bloodwork);
+      }
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [bloodwork, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.fastingDays, JSON.stringify(fastingDays));
+      window.localStorage.setItem(STORAGE_KEYS.moodHistory, JSON.stringify(moodHistory));
+      window.localStorage.setItem(STORAGE_KEYS.weightTracker, JSON.stringify(weightTracker));
+      window.localStorage.setItem(STORAGE_KEYS.appUpdate, JSON.stringify(appUpdateState));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [fastingDays, moodHistory, weightTracker, appUpdateState, hydrated]);
+
+  const sortedSupplements = useMemo(
+    () => sortSupplementsChronologically(supplements),
+    [supplements]
+  );
+
+  const groupedBySlot = useMemo(
+    () => groupSupplementsBySlot(sortedSupplements),
+    [sortedSupplements]
+  );
+
+  const progress = useMemo(
+    () => calculateDailyProgress(sortedSupplements, takenToday),
+    [sortedSupplements, takenToday]
+  );
+
+  const weeklyStats = useMemo(
+    () =>
+      buildWeeklyIntakeStats(
+        historyMap,
+        progress.takenCount,
+        progress.totalCount
+      ),
+    [historyMap, progress.takenCount, progress.totalCount]
+  );
+
+  const synergyCount = useMemo(
+    () => sortedSupplements.reduce((acc, s) => acc + s.synergies.length, 0),
+    [sortedSupplements]
+  );
+
+  const resolvedConflictCount = useMemo(
+    () => sortedSupplements.filter((s) => Boolean(s.conflictResolution)).length,
+    [sortedSupplements]
+  );
+
+  const weightStats = useMemo(
+    () => buildWeightOverviewStats(weightTracker),
+    [weightTracker]
+  );
+
+  const formattedDateDE = useMemo(() => {
+    return new Date().toLocaleDateString('de-DE', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+    });
+  }, []);
+
+  const handleToggleTaken = (id: string) => {
+    const isCurrentlyTaken = Boolean(takenToday[id]);
+    if (isCurrentlyTaken) {
+      triggerHapticFeedback('undo_or_uncheck', { enabled: settings.hapticsEnabled });
+    } else {
+      const nextTakenCount =
+        supplements.filter((s) => Boolean(takenToday[s.id])).length + 1;
+      const isAllDone = supplements.length > 0 && nextTakenCount >= supplements.length;
+      triggerHapticFeedback(isAllDone ? 'all_done_milestone' : 'supplement_taken', {
+        enabled: settings.hapticsEnabled,
+      });
+    }
+
+    setTakenToday((prev) => {
+      if (prev[id]) {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      }
+      return { ...prev, [id]: new Date().toISOString() };
+    });
+  };
+
+  const handleMarkTaken = (id: string) => {
+    if (!takenToday[id]) {
+      const nextTakenCount =
+        supplements.filter((s) => Boolean(takenToday[s.id])).length + 1;
+      const isAllDone = supplements.length > 0 && nextTakenCount >= supplements.length;
+      triggerHapticFeedback(isAllDone ? 'all_done_milestone' : 'supplement_taken', {
+        enabled: settings.hapticsEnabled,
+      });
+    }
+
+    setTakenToday((prev) => ({
+      ...prev,
+      [id]: new Date().toISOString(),
+    }));
+  };
+
+  const handleDeleteSupplement = (id: string) => {
+    setSupplements((prev) => prev.filter((item) => item.id !== id));
+    setTakenToday((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const handleAddSupplement = (item: SupplementItem) => {
+    setSupplements((prev) => [...prev, item]);
+    setActiveTab('today');
+  };
+
+  const handleUpdateSettings = (patch: Partial<ReminderSettings>) => {
+    setSettings((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleToggleSupplementReminder = (id: string) => {
+    setSupplements((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, reminderEnabled: !item.reminderEnabled } : item
+      )
+    );
+  };
+
+  const handleResetDemo = () => {
+    setSupplements(INITIAL_DEMO_SUPPLEMENTS);
+    setTakenToday({});
+    setHistoryMap(createInitialSeedHistory());
+    setSettings(DEFAULT_REMINDER_SETTINGS);
+    setWater(INITIAL_WATER_STATE);
+    setRoutines(INITIAL_MORNING_ROUTINES);
+    setRoutinesCompletedToday({});
+    setSportSessions(INITIAL_SPORT_SESSIONS);
+    setSportCompletedToday({});
+    setHealthVitals(null);
+    setBloodwork(null);
+    setFastingDays(createInitialSeedFastingDays());
+    setMoodHistory(createInitialSeedMoodHistory());
+    setWeightTracker(createInitialWeightState());
+  };
+
+  const handleUpdateSupplement = (id: string, patch: Partial<SupplementItem>) => {
+    setSupplements((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, ...patch } : item))
+    );
+  };
+
+  const handleUpdateRoutine = (id: string, patch: Partial<MorningRoutineItem>) => {
+    setRoutines((prev) =>
+      prev
+        .map((item) => (item.id === id ? { ...item, ...patch } : item))
+        .sort((a, b) => a.time.localeCompare(b.time))
+    );
+  };
+
+  const handleUpdateSportSession = (id: string, patch: Partial<SportSessionItem>) => {
+    setSportSessions((prev) =>
+      prev
+        .map((item) => (item.id === id ? { ...item, ...patch } : item))
+        .sort((a, b) => a.time.localeCompare(b.time))
+    );
+  };
+
+  const handleToggleTodayFasting = (protocol: FastingProtocol) => {
+    const currentlyActive = Boolean(fastingDays[todayKey]);
+    triggerHapticFeedback(currentlyActive ? 'undo_or_uncheck' : 'routine_completed', {
+      enabled: settings.hapticsEnabled,
+    });
+    setFastingDays((prev) => toggleFastingDay(prev, todayKey, protocol));
+  };
+
+  const handleChangeTodayFastingProtocol = (protocol: FastingProtocol) => {
+    setFastingDays((prev) => updateFastingProtocolForDay(prev, todayKey, protocol));
+  };
+
+  const handleRecordTodayMood = (mood: MoodLevel, note?: string) => {
+    triggerHapticFeedback('routine_completed', { enabled: settings.hapticsEnabled });
+    setMoodHistory((prev) => setDailyMoodEntry(prev, todayKey, mood, note));
+  };
+
+  const handleRecordWeight = (weightKg: number, note?: string) => {
+    triggerHapticFeedback('routine_completed', { enabled: settings.hapticsEnabled });
+    setWeightTracker((prev) => recordWeightForDay(prev, todayKey, weightKg, note));
+  };
+
+  const handleUpdateWeightGoal = (goalKg: number) => {
+    setWeightTracker((prev) => updateWeightGoal(prev, goalKg));
+  };
+
+  const handleUpdateBodyHeight = (heightCm: number) => {
+    setWeightTracker((prev) => updateBodyHeight(prev, heightCm));
+  };
+
+  const handleUpdateAppState = (patch: Partial<AppUpdateState>) => {
+    setAppUpdateState((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleAddWater = (amountMl: number, label: string) => {
+    setWater((prev) => addWaterIntake(prev, amountMl, label));
+  };
+
+  const handleUndoWater = () => {
+    setWater((prev) => undoLastWaterEntry(prev));
+  };
+
+  const handleChangeWaterGoal = (nextGoalMl: number) => {
+    setWater((prev) => updateWaterGoal(prev, nextGoalMl));
+  };
+
+  const handleToggleRoutine = (id: string) => {
+    const isCurrentlyDone = Boolean(routinesCompletedToday[id]);
+    if (isCurrentlyDone) {
+      triggerHapticFeedback('undo_or_uncheck', { enabled: settings.hapticsEnabled });
+    } else {
+      const nextDoneCount =
+        routines.filter((r) => Boolean(routinesCompletedToday[r.id])).length + 1;
+      const isAllDone = routines.length > 0 && nextDoneCount >= routines.length;
+      triggerHapticFeedback(isAllDone ? 'all_done_milestone' : 'routine_completed', {
+        enabled: settings.hapticsEnabled,
+      });
+    }
+
+    setRoutinesCompletedToday((prev) => {
+      if (prev[id]) {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      }
+      return { ...prev, [id]: new Date().toISOString() };
+    });
+  };
+
+  const handleTestHaptics = () => {
+    const result = triggerHapticFeedback('test_pulse', {
+      enabled: settings.hapticsEnabled,
+    });
+    setReminderFeedback(formatHapticFeedbackMessageDE(result));
+  };
+
+  const handleAddRoutine = (title: string, time: string, note: string) => {
+    const created = createMorningRoutine(title, time, note);
+    if (!created) return;
+    setRoutines((prev) =>
+      [...prev, created].sort((a, b) => a.time.localeCompare(b.time))
+    );
+  };
+
+  const handleDeleteRoutine = (id: string) => {
+    setRoutines((prev) => prev.filter((item) => item.id !== id));
+    setRoutinesCompletedToday((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const handleToggleSportSession = (id: string) => {
+    const isCurrentlyDone = Boolean(sportCompletedToday[id]);
+    if (isCurrentlyDone) {
+      triggerHapticFeedback('undo_or_uncheck', { enabled: settings.hapticsEnabled });
+    } else {
+      const nextDoneCount =
+        sportSessions.filter((s) => Boolean(sportCompletedToday[s.id])).length + 1;
+      const isAllDone = sportSessions.length > 0 && nextDoneCount >= sportSessions.length;
+      triggerHapticFeedback(isAllDone ? 'all_done_milestone' : 'routine_completed', {
+        enabled: settings.hapticsEnabled,
+      });
+    }
+
+    setSportCompletedToday((prev) => {
+      if (prev[id]) {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      }
+      return { ...prev, [id]: new Date().toISOString() };
+    });
+  };
+
+  const handleAddSportSession = (params: {
+    title: string;
+    category: SportCategory;
+    time: string;
+    durationMin: number;
+    intensity: SportIntensity;
+  }) => {
+    const created = createSportSession(params);
+    if (!created) return;
+    setSportSessions((prev) =>
+      [...prev, created].sort((a, b) => a.time.localeCompare(b.time))
+    );
+  };
+
+  const handleDeleteSportSession = (id: string) => {
+    setSportSessions((prev) => prev.filter((item) => item.id !== id));
+    setSportCompletedToday((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const buildCurrentBackupPayload = (): SupplementBackupPayload =>
+    createBackupPayload({
+      supplements: sortedSupplements,
+      takenToday,
+      takenDateKey: todayKey,
+      historyMap,
+      settings,
+      water,
+      routines,
+      routinesCompletedToday,
+      sportSessions,
+      sportCompletedToday,
+      healthVitals,
+      bloodwork,
+      fastingDays,
+      moodHistory,
+      weightTracker,
+    });
+
+  const handleRestoreBackup = (payload: SupplementBackupPayload) => {
+    setSupplements(payload.supplements);
+    setTakenToday(payload.takenToday ?? {});
+    setHistoryMap(payload.historyMap ?? createInitialSeedHistory());
+    setSettings((prev) => ({ ...prev, ...payload.settings }));
+    setWater(payload.water);
+    setRoutines(payload.routines);
+    setRoutinesCompletedToday(payload.routinesCompletedToday ?? {});
+    if (Array.isArray(payload.sportSessions)) {
+      setSportSessions(payload.sportSessions);
+    }
+    setSportCompletedToday(payload.sportCompletedToday ?? {});
+    setHealthVitals(payload.healthVitals ?? null);
+    setBloodwork(payload.bloodwork ?? null);
+    if (payload.fastingDays) {
+      setFastingDays(payload.fastingDays);
+    }
+    if (payload.moodHistory) {
+      setMoodHistory(payload.moodHistory);
+    }
+    if (payload.weightTracker) {
+      setWeightTracker(payload.weightTracker);
+    }
+  };
+
+  const handleTriggerTestPush = async () => {
+    const candidate = progress.nextDue ?? sortedSupplements[0] ?? null;
+    if (!candidate) {
+      setReminderFeedback('Füge zuerst mindestens ein Supplement hinzu.');
+      return;
+    }
+
+    setPushTarget(candidate);
+    setPushBannerVisible(true);
+    setReminderFeedback(
+      `Test-Push (${settings.platformStyle === 'ios' ? 'iOS' : 'Android'}) für "${candidate.name}" eingeblendet.`
+    );
+
+    // Optional native Web Notification API trigger when granted/supported
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      try {
+        if (Notification.permission === 'granted') {
+          new Notification(`Supplement Reminder · ${candidate.recommendedTime} Uhr`, {
+            body: `${candidate.name} (${candidate.dosagePerServing})`,
+          });
+        } else if (Notification.permission === 'default') {
+          const permission = await Notification.requestPermission();
+          if (permission === 'granted') {
+            new Notification(`Supplement Reminder · ${candidate.recommendedTime} Uhr`, {
+              body: `${candidate.name} (${candidate.dosagePerServing})`,
+            });
+          }
+        }
+      } catch {
+        // Fallback to the in-app native smartphone banner cleanly
+      }
+    }
+  };
+
+  return (
+    <PhoneViewportShell
+      platformStyle={settings.platformStyle}
+      overlay={
+        <PushBannerOverlay
+          visible={pushBannerVisible}
+          supplement={pushTarget}
+          platformStyle={settings.platformStyle}
+          snoozeMinutes={settings.snoozeMinutes}
+          onTakeNow={(id) => {
+            handleMarkTaken(id);
+            setPushBannerVisible(false);
+            setReminderFeedback('Einnahme direkt aus dem Push-Banner bestätigt.');
+          }}
+          onSnooze={() => {
+            setPushBannerVisible(false);
+            setReminderFeedback(
+              `Erinnerung um ${settings.snoozeMinutes} Minuten verschoben (Snooze aktiv).`
+            );
+          }}
+          onDismiss={() => setPushBannerVisible(false)}
+        />
+      }
+      modal={
+        <>
+          <DualPhotoUploadModal
+            open={scanModalOpen}
+            onClose={() => setScanModalOpen(false)}
+            existingSupplements={sortedSupplements}
+            onAddSupplement={handleAddSupplement}
+          />
+          <EmailPreviewModal
+            open={emailModalOpen}
+            onClose={() => setEmailModalOpen(false)}
+            settings={settings}
+            nextSupplement={progress.nextDue}
+            allSupplements={sortedSupplements}
+            onConfirmTakenFromEmail={(id) => {
+              handleMarkTaken(id);
+              setReminderFeedback('Einnahme über den One-Click E-Mail-Button bestätigt.');
+            }}
+          />
+          <HealthImportModal
+            open={healthImportModalOpen}
+            onClose={() => setHealthImportModalOpen(false)}
+            onApplyVitals={(snapshot) => setHealthVitals(snapshot)}
+          />
+          <BloodworkPhotoImportModal
+            open={bloodworkModalOpen}
+            onClose={() => setBloodworkModalOpen(false)}
+            existingSupplements={sortedSupplements}
+            onSaveBloodwork={(report) => {
+              setBloodwork(report);
+              triggerHapticFeedback('supplement_taken', {
+                enabled: settings.hapticsEnabled,
+              });
+            }}
+          />
+        </>
+      }
+    >
+      {/* Main Scrollable Content Area */}
+      <main className="flex-1 min-h-0 overflow-y-auto phone-scroll px-4 pt-safe">
+        <AnimatePresence mode="wait">
+          {activeTab === 'today' && (
+            <motion.div
+              key="tab-today"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18 }}
+              className="space-y-5 pb-28"
+            >
+              {/* Compact Mobile Top Header */}
+              <header className="flex items-center justify-between gap-3 px-1 pt-1">
+                <div className="min-w-0">
+                  <p className="text-xs text-slate-400 truncate capitalize">
+                    {formattedDateDE}
+                  </p>
+                  <h1 className="font-display text-[22px] font-bold tracking-tight text-white truncate">
+                    Supplement Reminder
+                  </h1>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {supplements.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={handleResetDemo}
+                      className="min-h-[40px] px-3 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Demo laden</span>
+                    </button>
+                  )}
+
+                  <HoverActionMenu
+                    menuLabel="Einstellungen Schnellmenü"
+                    headerTitle="Einstellungen"
+                    position="below"
+                    align="right"
+                    actions={[
+                      {
+                        id: 'hdr-analytics',
+                        label: 'Auswertungen & Diagramme',
+                        icon: BarChart3,
+                        accent: 'emerald',
+                        onSelect: () => {
+                          setSettingsSubTab('analytics');
+                          setActiveTab('settings');
+                        },
+                      },
+                      {
+                        id: 'hdr-edit',
+                        label: 'Alles bearbeiten',
+                        icon: SlidersHorizontal,
+                        accent: 'cyan',
+                        onSelect: () => {
+                          setSettingsSubTab('edit');
+                          setActiveTab('settings');
+                        },
+                      },
+                      {
+                        id: 'hdr-import',
+                        label: 'Google Health & Xiaomi',
+                        icon: Activity,
+                        accent: 'cyan',
+                        onSelect: () => {
+                          setSettingsSubTab('import');
+                          setActiveTab('settings');
+                        },
+                      },
+                      {
+                        id: 'hdr-blood',
+                        label: 'Blutwerte-Foto scannen',
+                        icon: TestTube2,
+                        accent: 'emerald',
+                        onSelect: () => setBloodworkModalOpen(true),
+                      },
+                      {
+                        id: 'hdr-updates',
+                        label: `Updates (Nächstes: v${NEXT_UPCOMING_UPDATE.version})`,
+                        icon: RefreshCw,
+                        accent: 'cyan',
+                        onSelect: () => {
+                          setSettingsSubTab('updates');
+                          setActiveTab('settings');
+                        },
+                      },
+                    ]}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsSubTab('analytics');
+                        setActiveTab('settings');
+                      }}
+                      aria-label="Einstellungen, Auswertungen und Import öffnen"
+                      className="min-h-[44px] min-w-[44px] rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] text-emerald-300 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                    >
+                      <Settings className="h-4.5 w-4.5" aria-hidden="true" />
+                    </button>
+                  </HoverActionMenu>
+
+                  <HoverActionMenu
+                    menuLabel="Cloud & Backup Schnellmenü"
+                    headerTitle="Datensicherung"
+                    position="below"
+                    align="right"
+                    actions={[
+                      {
+                        id: 'hdr-drive',
+                        label: 'Google Drive Backup',
+                        icon: Cloud,
+                        accent: 'cyan',
+                        onSelect: () => setActiveTab('reminders'),
+                      },
+                      {
+                        id: 'hdr-push',
+                        label: 'Test-Push senden',
+                        icon: Bell,
+                        accent: 'emerald',
+                        onSelect: () => {
+                          void handleTriggerTestPush();
+                        },
+                      },
+                    ]}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('reminders')}
+                      aria-label="Google Drive Backup und Erinnerungen öffnen"
+                      className="min-h-[44px] min-w-[44px] rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] text-cyan-300 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                    >
+                      <Cloud className="h-4.5 w-4.5" aria-hidden="true" />
+                    </button>
+                  </HoverActionMenu>
+                </div>
+              </header>
+
+              {/* 3D Daily Bio Progress Ring */}
+              <BioProgressRing3D
+                takenCount={progress.takenCount}
+                totalCount={progress.totalCount}
+                percentage={progress.percentage}
+                nextDue={progress.nextDue}
+                synergyCount={synergyCount}
+                resolvedConflictCount={resolvedConflictCount}
+                onQuickTakeNext={handleMarkTaken}
+              />
+
+              {/* Compact 3-Tile Live Status Strip (Gewicht · Wasser · Fasten/Mood) with Hover Menus */}
+              <div
+                aria-label="Tages-Kurzstatus"
+                className="grid grid-cols-3 gap-2"
+              >
+                {/* Gewicht Quick Tile + Hover Menu */}
+                <HoverActionMenu
+                  menuLabel="Gewichtskontrolle Schnellmenü"
+                  headerTitle="Gewichtskontrolle"
+                  position="below"
+                  align="left"
+                  actions={[
+                    {
+                      id: 'quick-weight-open',
+                      label: 'Gewichtskontrolle öffnen',
+                      icon: Scale,
+                      accent: 'emerald',
+                      onSelect: () => setTodayTab('body'),
+                    },
+                    {
+                      id: 'quick-weight-minus',
+                      label: 'Heute −0,1 kg erfassen',
+                      meta:
+                        weightStats.latestWeightKg !== null
+                          ? `${formatWeightKgDE(weightStats.latestWeightKg - 0.1)}`
+                          : undefined,
+                      icon: Scale,
+                      accent: 'cyan',
+                      onSelect: () => {
+                        const base = weightStats.latestWeightKg ?? 75.0;
+                        handleRecordWeight(base - 0.1);
+                      },
+                    },
+                    {
+                      id: 'quick-weight-plus',
+                      label: 'Heute +0,1 kg erfassen',
+                      meta:
+                        weightStats.latestWeightKg !== null
+                          ? `${formatWeightKgDE(weightStats.latestWeightKg + 0.1)}`
+                          : undefined,
+                      icon: Scale,
+                      accent: 'amber',
+                      onSelect: () => {
+                        const base = weightStats.latestWeightKg ?? 75.0;
+                        handleRecordWeight(base + 0.1);
+                      },
+                    },
+                    {
+                      id: 'quick-weight-chart',
+                      label: '7-Tage-Diagramm',
+                      icon: BarChart3,
+                      accent: 'emerald',
+                      onSelect: () => {
+                        setSettingsSubTab('analytics');
+                        setActiveTab('settings');
+                      },
+                    },
+                  ]}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setTodayTab('body')}
+                    aria-label="Gewichtskontrolle in der Hauptübersicht öffnen"
+                    className={`w-full rounded-2xl border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                      todayTab === 'body'
+                        ? 'bg-emerald-500/12 border-emerald-400/35'
+                        : 'bg-[#0D1424]/75 border-white/[0.09] hover:border-white/[0.18]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1 text-[10px] font-medium text-emerald-300">
+                      <Scale className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span className="truncate">Gewicht</span>
+                    </span>
+                    <p className="font-mono tabular-nums text-xs font-bold text-white mt-0.5 truncate">
+                      {weightStats.latestWeightKg !== null
+                        ? `${formatWeightKgDE(weightStats.latestWeightKg)} kg`
+                        : '— kg'}
+                    </p>
+                    <p className="text-[10px] font-mono tabular-nums text-slate-400 truncate">
+                      {weightStats.delta7DaysKg !== null
+                        ? `${weightStats.delta7DaysKg > 0 ? '+' : ''}${formatWeightKgDE(weightStats.delta7DaysKg)} kg`
+                        : `Ziel ${formatWeightKgDE(weightStats.goalKg)}`}
+                    </p>
+                  </button>
+                </HoverActionMenu>
+
+                {/* Wasser Quick Tile + Hover Menu */}
+                <HoverActionMenu
+                  menuLabel="Wasseraufnahme Schnellmenü"
+                  headerTitle="Wasseraufnahme"
+                  position="below"
+                  align="center"
+                  actions={[
+                    {
+                      id: 'quick-water-250',
+                      label: '+250 ml Glas trinken',
+                      meta: '+250',
+                      icon: Droplets,
+                      accent: 'cyan',
+                      onSelect: () => handleAddWater(250, 'Glas Wasser'),
+                    },
+                    {
+                      id: 'quick-water-500',
+                      label: '+500 ml Flasche',
+                      meta: '+500',
+                      icon: Droplets,
+                      accent: 'emerald',
+                      onSelect: () => handleAddWater(500, 'Trinkflasche'),
+                    },
+                    {
+                      id: 'quick-water-open',
+                      label: 'Routinen & Wasser öffnen',
+                      icon: Sunrise,
+                      accent: 'cyan',
+                      onSelect: () => setTodayTab('routines'),
+                    },
+                  ]}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setTodayTab('routines')}
+                    aria-label="Wasseraufnahme und Routinen öffnen"
+                    className={`w-full rounded-2xl border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+                      todayTab === 'routines'
+                        ? 'bg-cyan-500/12 border-cyan-400/35'
+                        : 'bg-[#0D1424]/75 border-white/[0.09] hover:border-white/[0.18]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1 text-[10px] font-medium text-cyan-300">
+                      <Droplets className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span className="truncate">Wasser</span>
+                    </span>
+                    <p className="font-mono tabular-nums text-xs font-bold text-white mt-0.5 truncate">
+                      {water.intakeMl.toLocaleString('de-DE')} ml
+                    </p>
+                    <p className="text-[10px] font-mono tabular-nums text-slate-400 truncate">
+                      Ziel {(water.goalMl / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 })} L
+                    </p>
+                  </button>
+                </HoverActionMenu>
+
+                {/* Fasten & Befinden Quick Tile + Hover Menu */}
+                <HoverActionMenu
+                  menuLabel="Fasten und Befinden Schnellmenü"
+                  headerTitle="Fasten & Befinden"
+                  position="below"
+                  align="right"
+                  actions={[
+                    {
+                      id: 'quick-fasting-toggle',
+                      label: fastingDays[todayKey]
+                        ? 'Fastentag deaktivieren'
+                        : 'Heute als Fastentag (16:8)',
+                      icon: Flame,
+                      accent: 'amber',
+                      onSelect: () =>
+                        handleToggleTodayFasting(fastingDays[todayKey]?.protocol ?? '16:8'),
+                    },
+                    {
+                      id: 'quick-mood-gut',
+                      label: 'Befinden: Gut',
+                      icon: Smile,
+                      accent: 'emerald',
+                      onSelect: () => handleRecordTodayMood('gut'),
+                    },
+                    {
+                      id: 'quick-mood-mittel',
+                      label: 'Befinden: Mittel',
+                      icon: Smile,
+                      accent: 'amber',
+                      onSelect: () => handleRecordTodayMood('mittel'),
+                    },
+                    {
+                      id: 'quick-body-open',
+                      label: 'Körper-Tab öffnen',
+                      icon: Scale,
+                      accent: 'cyan',
+                      onSelect: () => setTodayTab('body'),
+                    },
+                  ]}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setTodayTab('body')}
+                    aria-label="Fasten und Tagesbefinden öffnen"
+                    className={`w-full rounded-2xl border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                      fastingDays[todayKey]
+                        ? 'bg-amber-500/12 border-amber-400/35'
+                        : 'bg-[#0D1424]/75 border-white/[0.09] hover:border-white/[0.18]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1 text-[10px] font-medium text-amber-300">
+                      <Flame className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span className="truncate">Fasten</span>
+                    </span>
+                    <p className="font-mono tabular-nums text-xs font-bold text-white mt-0.5 truncate">
+                      {fastingDays[todayKey] ? fastingDays[todayKey].protocol : 'Inaktiv'}
+                    </p>
+                    <p className="text-[10px] text-slate-400 truncate">
+                      {moodHistory[todayKey]
+                        ? `Mood: ${MOOD_LABELS[moodHistory[todayKey].mood]}`
+                        : 'Check-in offen'}
+                    </p>
+                  </button>
+                </HoverActionMenu>
+              </div>
+
+              {/* Overview Segmented Tab Bar with Hover Menus behind every point */}
+              <div
+                role="tablist"
+                aria-label="Hauptübersicht Bereiche"
+                className="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-[#0D1424]/92 border border-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+              >
+                <HoverActionMenu
+                  menuLabel="Plan Hovermenü"
+                  headerTitle="Plan & Einnahme"
+                  position="below"
+                  align="left"
+                  actions={[
+                    {
+                      id: 'tab-plan-supps',
+                      label: 'Heutiger Einnahmeplan',
+                      meta: `${sortedSupplements.length}`,
+                      icon: Pill,
+                      accent: 'emerald',
+                      onSelect: () => setTodayTab('plan'),
+                    },
+                    {
+                      id: 'tab-plan-timeline',
+                      label: 'Einnahme-Timeline',
+                      icon: CalendarClock,
+                      accent: 'cyan',
+                      onSelect: () => setActiveTab('schedule'),
+                    },
+                    {
+                      id: 'tab-plan-scan',
+                      label: 'Supplement scannen',
+                      icon: Camera,
+                      accent: 'emerald',
+                      onSelect: () => setScanModalOpen(true),
+                    },
+                  ]}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={todayTab === 'plan'}
+                    onClick={() => setTodayTab('plan')}
+                    className={`w-full min-h-[42px] px-1.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 transition-all whitespace-nowrap ${
+                      todayTab === 'plan'
+                        ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Pill className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Plan</span>
+                  </button>
+                </HoverActionMenu>
+
+                <HoverActionMenu
+                  menuLabel="Körper Hovermenü"
+                  headerTitle="Körper & Balance"
+                  position="below"
+                  align="center"
+                  actions={[
+                    {
+                      id: 'tab-body-weight',
+                      label: 'Gewichtskontrolle',
+                      meta:
+                        weightStats.latestWeightKg !== null
+                          ? `${formatWeightKgDE(weightStats.latestWeightKg)} kg`
+                          : undefined,
+                      icon: Scale,
+                      accent: 'emerald',
+                      onSelect: () => setTodayTab('body'),
+                    },
+                    {
+                      id: 'tab-body-fasting',
+                      label: 'Fasten-Tage',
+                      meta: fastingDays[todayKey]?.protocol ?? 'Offen',
+                      icon: Flame,
+                      accent: 'amber',
+                      onSelect: () => setTodayTab('body'),
+                    },
+                    {
+                      id: 'tab-body-mood',
+                      label: 'Tagesende-Smiley',
+                      icon: Smile,
+                      accent: 'cyan',
+                      onSelect: () => setTodayTab('body'),
+                    },
+                  ]}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={todayTab === 'body'}
+                    onClick={() => setTodayTab('body')}
+                    className={`w-full min-h-[42px] px-1.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 transition-all whitespace-nowrap ${
+                      todayTab === 'body'
+                        ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Scale className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Körper</span>
+                  </button>
+                </HoverActionMenu>
+
+                <HoverActionMenu
+                  menuLabel="Routinen Hovermenü"
+                  headerTitle="Routinen & Sport"
+                  position="below"
+                  align="center"
+                  actions={[
+                    {
+                      id: 'tab-rout-water',
+                      label: 'Wasseraufnahme (+250 ml)',
+                      icon: Droplets,
+                      accent: 'cyan',
+                      onSelect: () => {
+                        handleAddWater(250, 'Glas Wasser');
+                        setTodayTab('routines');
+                      },
+                    },
+                    {
+                      id: 'tab-rout-morning',
+                      label: 'Morgenroutinen',
+                      meta: `${Object.keys(routinesCompletedToday).length}/${routines.length}`,
+                      icon: Sunrise,
+                      accent: 'amber',
+                      onSelect: () => setTodayTab('routines'),
+                    },
+                    {
+                      id: 'tab-rout-sport',
+                      label: 'Sport & Training',
+                      meta: `${sportSessions.length}`,
+                      icon: Dumbbell,
+                      accent: 'emerald',
+                      onSelect: () => setTodayTab('routines'),
+                    },
+                  ]}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={todayTab === 'routines'}
+                    onClick={() => setTodayTab('routines')}
+                    className={`w-full min-h-[42px] px-1.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 transition-all whitespace-nowrap ${
+                      todayTab === 'routines'
+                        ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Dumbbell className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Routinen</span>
+                  </button>
+                </HoverActionMenu>
+
+                <HoverActionMenu
+                  menuLabel="Vital Hovermenü"
+                  headerTitle="Vital & Labor"
+                  position="below"
+                  align="right"
+                  actions={[
+                    {
+                      id: 'tab-vit-health',
+                      label: 'Google Health & Xiaomi',
+                      icon: Activity,
+                      accent: 'cyan',
+                      onSelect: () => setHealthImportModalOpen(true),
+                    },
+                    {
+                      id: 'tab-vit-blood',
+                      label: 'Blutwerte-Foto scannen',
+                      icon: TestTube2,
+                      accent: 'emerald',
+                      onSelect: () => setBloodworkModalOpen(true),
+                    },
+                    {
+                      id: 'tab-vit-analytics',
+                      label: 'Auswertungen & Diagramme',
+                      icon: BarChart3,
+                      accent: 'emerald',
+                      onSelect: () => {
+                        setSettingsSubTab('analytics');
+                        setActiveTab('settings');
+                      },
+                    },
+                  ]}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={todayTab === 'vitals'}
+                    onClick={() => setTodayTab('vitals')}
+                    className={`w-full min-h-[42px] px-1.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 transition-all whitespace-nowrap ${
+                      todayTab === 'vitals'
+                        ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Activity className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Vital</span>
+                  </button>
+                </HoverActionMenu>
+              </div>
+
+              {/* TAB PANEL 1: PLAN (Timeline Strip + Supplements + Weekly Stats) */}
+              {todayTab === 'plan' && (
+                <div className="space-y-4">
+                  <IntakeTimelineStrip
+                    supplements={sortedSupplements}
+                    takenToday={takenToday}
+                    sportSessions={sportSessions}
+                    sportCompletedToday={sportCompletedToday}
+                    onToggleTaken={handleToggleTaken}
+                    onToggleSportSession={handleToggleSportSession}
+                    onOpenFullTimeline={() => setActiveTab('schedule')}
+                  />
+
+                  <section aria-label="Heutige Supplements" className="space-y-4">
+                    <div className="flex items-center justify-between px-1">
+                      <h2 className="font-display text-sm font-semibold text-slate-100">
+                        Heutiger Einnahmeplan
+                      </h2>
+                      <span className="text-xs font-mono tabular-nums text-slate-400">
+                        {sortedSupplements.length} Aktiv
+                      </span>
+                    </div>
+
+                    {groupedBySlot.length === 0 ? (
+                      <div className="rounded-[24px] bg-[#0D1424]/70 border border-white/[0.08] p-6 text-center space-y-3">
+                        <p className="text-sm font-medium text-slate-200">
+                          Noch keine Supplements geplant
+                        </p>
+                        <p className="text-xs text-slate-400 leading-relaxed">
+                          Scanne Vorder- und Rückseite eines Supplements für eine automatische chronobiologische Einordnung.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setScanModalOpen(true)}
+                          className="min-h-[44px] px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors"
+                        >
+                          Erstes Supplement scannen
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-4">
+                        {groupedBySlot.map(({ slot, items }) => (
+                          <div key={slot.id} className="space-y-2.5">
+                            <div className="flex items-center justify-between px-1 text-xs">
+                              <span className="font-medium text-slate-300">{slot.label}</span>
+                              <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                                {slot.windowRange}
+                              </span>
+                            </div>
+                            <div className="space-y-3">
+                              {items.map((item) => (
+                                <SupplementCard3D
+                                  key={item.id}
+                                  item={item}
+                                  takenAt={takenToday[item.id]}
+                                  onToggleTaken={handleToggleTaken}
+                                  onDelete={handleDeleteSupplement}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <IntakeStatsModule
+                    stats={weeklyStats}
+                    todayPercentage={progress.percentage}
+                  />
+                </div>
+              )}
+
+              {/* TAB PANEL 2: KÖRPER (Gewichtskontrolle + Fasten + Tagesende-Smiley) */}
+              {todayTab === 'body' && (
+                <div className="space-y-4">
+                  <WeightControlCard
+                    weightState={weightTracker}
+                    todayKey={todayKey}
+                    onRecordWeight={handleRecordWeight}
+                    onUpdateGoal={handleUpdateWeightGoal}
+                  />
+
+                  <FastingAndMoodSection
+                    todayKey={todayKey}
+                    fastingDays={fastingDays}
+                    moodHistory={moodHistory}
+                    onToggleTodayFasting={handleToggleTodayFasting}
+                    onChangeTodayFastingProtocol={handleChangeTodayFastingProtocol}
+                    onRecordTodayMood={handleRecordTodayMood}
+                  />
+                </div>
+              )}
+
+              {/* TAB PANEL 3: ROUTINEN (Wasseraufnahme + Morgenroutinen + Sport) */}
+              {todayTab === 'routines' && (
+                <div className="space-y-4">
+                  <WaterIntakeCard
+                    water={water}
+                    onAddWater={handleAddWater}
+                    onUndoWater={handleUndoWater}
+                    onChangeGoal={handleChangeWaterGoal}
+                  />
+
+                  <MorningRoutineCard
+                    routines={routines}
+                    completedToday={routinesCompletedToday}
+                    onToggleRoutine={handleToggleRoutine}
+                    onAddRoutine={handleAddRoutine}
+                    onDeleteRoutine={handleDeleteRoutine}
+                  />
+
+                  <SportPlanCard
+                    sessions={sportSessions}
+                    completedToday={sportCompletedToday}
+                    onToggleSession={handleToggleSportSession}
+                    onAddSession={handleAddSportSession}
+                    onDeleteSession={handleDeleteSportSession}
+                    onLogSportHydration={handleAddWater}
+                  />
+                </div>
+              )}
+
+              {/* TAB PANEL 4: VITAL (Google Health / Xiaomi + Blutwerte-Foto + Auswertungen) */}
+              {todayTab === 'vitals' && (
+                <div className="space-y-4">
+                  <HealthVitalsCard
+                    vitals={healthVitals}
+                    onOpenImport={() => setHealthImportModalOpen(true)}
+                  />
+
+                  {/* Bloodwork Quick Card */}
+                  <section
+                    aria-label="Blutwerte per Foto"
+                    className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 shadow-[0_20px_42px_-18px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.1)] space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-300/90">
+                          <TestTube2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>Laborbefund · KI-Scan</span>
+                        </div>
+                        <h2 className="font-display text-base font-semibold text-slate-50 mt-0.5 tracking-tight">
+                          Blutwerte per Foto
+                        </h2>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setBloodworkModalOpen(true)}
+                        className="min-h-[38px] px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-xs font-semibold text-emerald-200 flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+                      >
+                        <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{bloodwork ? 'Neu scannen' : 'Foto scannen'}</span>
+                      </button>
+                    </div>
+
+                    {bloodwork ? (
+                      <div className="space-y-2">
+                        <p className="text-[11px] text-slate-400 font-mono tabular-nums">
+                          {bloodwork.labName} · {bloodwork.labDate} · {bloodwork.markers.length} Werte
+                        </p>
+                        <div className="grid grid-cols-2 gap-2">
+                          {bloodwork.markers.slice(0, 4).map((m) => (
+                            <div
+                              key={m.id}
+                              className="rounded-xl bg-[#070B14]/75 border border-white/[0.08] p-2.5"
+                            >
+                              <p className="text-[10px] text-slate-400 truncate">{m.name}</p>
+                              <p className="font-mono tabular-nums text-xs font-semibold text-white mt-0.5">
+                                {m.value} {m.unit}
+                              </p>
+                              <p
+                                className={`text-[10px] mt-0.5 ${
+                                  m.status === 'optimal'
+                                    ? 'text-emerald-300'
+                                    : m.status === 'niedrig'
+                                      ? 'text-amber-300'
+                                      : 'text-rose-300'
+                                }`}
+                              >
+                                {m.status === 'optimal'
+                                  ? 'Optimal'
+                                  : m.status === 'niedrig'
+                                    ? 'Niedrig'
+                                    : 'Erhöht'}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-400 leading-relaxed">
+                        Fotografiere deinen Laborbefund genauso wie deine Supplements – Vitamin D, Ferritin, Magnesium &amp; B12 werden direkt erkannt und ausgewertet.
+                      </p>
+                    )}
+                  </section>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsSubTab('analytics');
+                      setActiveTab('settings');
+                    }}
+                    className="w-full min-h-[46px] px-4 rounded-2xl bg-gradient-to-r from-emerald-500/15 via-cyan-500/12 to-indigo-500/15 hover:from-emerald-500/22 hover:to-indigo-500/22 border border-emerald-400/25 text-xs font-semibold text-emerald-100 flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <Bot className="h-4 w-4 text-emerald-300 shrink-0" aria-hidden="true" />
+                    <span>KI-Auswertung (GPT · Claude · Gemini · Grok) &amp; Diagramme</span>
+                  </button>
+                </div>
+              )}
+            </motion.div>
+          )}
+
+          {activeTab === 'schedule' && (
+            <motion.div
+              key="tab-schedule"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18 }}
+              className="pt-1"
+            >
+              <TimelineView
+                supplements={sortedSupplements}
+                takenToday={takenToday}
+                routines={routines}
+                routinesCompletedToday={routinesCompletedToday}
+                sportSessions={sportSessions}
+                sportCompletedToday={sportCompletedToday}
+                water={water}
+                onToggleTaken={handleToggleTaken}
+                onToggleRoutine={handleToggleRoutine}
+                onToggleSportSession={handleToggleSportSession}
+              />
+            </motion.div>
+          )}
+
+          {activeTab === 'reminders' && (
+            <motion.div
+              key="tab-reminders"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18 }}
+              className="pt-1"
+            >
+              <RemindersView
+                settings={settings}
+                supplements={sortedSupplements}
+                onUpdateSettings={handleUpdateSettings}
+                onToggleSupplementReminder={handleToggleSupplementReminder}
+                onTriggerTestPush={handleTriggerTestPush}
+                onOpenEmailPreview={() => setEmailModalOpen(true)}
+                onTestHaptics={handleTestHaptics}
+                statusFeedback={reminderFeedback}
+                backupSlot={
+                  <DriveBackupSection
+                    buildCurrentPayload={buildCurrentBackupPayload}
+                    onRestoreBackup={handleRestoreBackup}
+                  />
+                }
+              />
+            </motion.div>
+          )}
+
+          {activeTab === 'settings' && (
+            <motion.div
+              key={`tab-settings-${settingsSubTab}`}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18 }}
+              className="pt-1"
+            >
+              <SettingsView
+                initialSubTab={settingsSubTab}
+                todayKey={todayKey}
+                supplements={sortedSupplements}
+                takenToday={takenToday}
+                weeklyStats={weeklyStats}
+                settings={settings}
+                water={water}
+                routines={routines}
+                routinesCompletedToday={routinesCompletedToday}
+                sportSessions={sportSessions}
+                sportCompletedToday={sportCompletedToday}
+                healthVitals={healthVitals}
+                bloodwork={bloodwork}
+                fastingDays={fastingDays}
+                moodHistory={moodHistory}
+                weightTracker={weightTracker}
+                updateState={appUpdateState}
+                onUpdateSettings={handleUpdateSettings}
+                onChangeWaterGoal={handleChangeWaterGoal}
+                onUpdateWeightGoal={handleUpdateWeightGoal}
+                onUpdateBodyHeight={handleUpdateBodyHeight}
+                onUpdateAppState={handleUpdateAppState}
+                onUpdateSupplement={handleUpdateSupplement}
+                onDeleteSupplement={handleDeleteSupplement}
+                onUpdateRoutine={handleUpdateRoutine}
+                onDeleteRoutine={handleDeleteRoutine}
+                onUpdateSportSession={handleUpdateSportSession}
+                onDeleteSportSession={handleDeleteSportSession}
+                onApplyVitals={(snap) => setHealthVitals(snap)}
+                onOpenBloodworkScan={() => setBloodworkModalOpen(true)}
+                onClearBloodwork={() => setBloodwork(null)}
+                onOpenBackupTab={() => setActiveTab('reminders')}
+                onResetDemo={handleResetDemo}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </main>
+
+      {/* Floating Glassmorphism Bottom Navigation Bar (Thumb Zone, <= 15% viewport height) */}
+      <nav
+        aria-label="Hauptnavigation"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-30 px-3 pb-safe pt-2 bg-gradient-to-t from-[#070B14] via-[#070B14]/90 to-transparent"
+      >
+        <div className="pointer-events-auto mx-auto rounded-[26px] bg-[#0F172A]/88 backdrop-blur-2xl border border-white/[0.12] shadow-[0_18px_42px_-10px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.12)] px-1.5 py-1.5 grid grid-cols-[0.88fr_1fr_1.22fr_1fr_1.02fr] items-center gap-0.5">
+          <HoverActionMenu
+            menuLabel="Heute Navigation Hovermenü"
+            headerTitle="Heute-Bereiche"
+            position="above"
+            align="left"
+            actions={[
+              {
+                id: 'nav-today-plan',
+                label: 'Plan & Supplements',
+                icon: Pill,
+                accent: 'emerald',
+                onSelect: () => {
+                  setActiveTab('today');
+                  setTodayTab('plan');
+                },
+              },
+              {
+                id: 'nav-today-body',
+                label: 'Gewicht, Fasten & Mood',
+                icon: Scale,
+                accent: 'emerald',
+                onSelect: () => {
+                  setActiveTab('today');
+                  setTodayTab('body');
+                },
+              },
+              {
+                id: 'nav-today-routines',
+                label: 'Wasser, Routine & Sport',
+                icon: Dumbbell,
+                accent: 'cyan',
+                onSelect: () => {
+                  setActiveTab('today');
+                  setTodayTab('routines');
+                },
+              },
+              {
+                id: 'nav-today-vitals',
+                label: 'Vitalwerte & Blutwerte',
+                icon: Activity,
+                accent: 'cyan',
+                onSelect: () => {
+                  setActiveTab('today');
+                  setTodayTab('vitals');
+                },
+              },
+            ]}
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab('today')}
+              aria-current={activeTab === 'today' ? 'page' : undefined}
+              className={`w-full min-h-[48px] rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                activeTab === 'today'
+                  ? 'bg-emerald-500/15 text-emerald-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Home className="h-[18px] w-[18px]" aria-hidden="true" />
+              <span className="text-[10px] font-medium whitespace-nowrap">Heute</span>
+            </button>
+          </HoverActionMenu>
+
+          <HoverActionMenu
+            menuLabel="Timeline Navigation Hovermenü"
+            headerTitle="Tages-Timeline"
+            position="above"
+            align="center"
+            actions={[
+              {
+                id: 'nav-tl-all',
+                label: 'Alle Tagespunkte',
+                icon: CalendarClock,
+                accent: 'cyan',
+                onSelect: () => setActiveTab('schedule'),
+              },
+              {
+                id: 'nav-tl-sport',
+                label: 'Sport & Einnahme',
+                icon: Dumbbell,
+                accent: 'emerald',
+                onSelect: () => setActiveTab('schedule'),
+              },
+            ]}
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab('schedule')}
+              aria-current={activeTab === 'schedule' ? 'page' : undefined}
+              className={`w-full min-h-[48px] rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+                activeTab === 'schedule'
+                  ? 'bg-cyan-500/15 text-cyan-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <CalendarClock className="h-[18px] w-[18px]" aria-hidden="true" />
+              <span className="text-[10px] font-medium whitespace-nowrap">Timeline</span>
+            </button>
+          </HoverActionMenu>
+
+          <HoverActionMenu
+            menuLabel="Erinnerungen Navigation Hovermenü"
+            headerTitle="Erinnerungen & Cloud"
+            position="above"
+            align="center"
+            actions={[
+              {
+                id: 'nav-rem-view',
+                label: 'Push, E-Mail & Haptik',
+                icon: Bell,
+                accent: 'cyan',
+                onSelect: () => setActiveTab('reminders'),
+              },
+              {
+                id: 'nav-rem-push',
+                label: 'Test-Push auslösen',
+                icon: Bell,
+                accent: 'emerald',
+                onSelect: () => {
+                  void handleTriggerTestPush();
+                },
+              },
+              {
+                id: 'nav-rem-drive',
+                label: 'Google Drive Backup',
+                icon: Cloud,
+                accent: 'cyan',
+                onSelect: () => setActiveTab('reminders'),
+              },
+            ]}
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab('reminders')}
+              aria-current={activeTab === 'reminders' ? 'page' : undefined}
+              className={`w-full min-h-[48px] rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+                activeTab === 'reminders'
+                  ? 'bg-cyan-500/15 text-cyan-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Bell className="h-[18px] w-[18px]" aria-hidden="true" />
+              <span className="text-[10px] font-medium whitespace-nowrap">Erinnerungen</span>
+            </button>
+          </HoverActionMenu>
+
+          <HoverActionMenu
+            menuLabel="Settings Navigation Hovermenü"
+            headerTitle="Einstellungen"
+            position="above"
+            align="right"
+            actions={[
+              {
+                id: 'nav-set-ai',
+                label: 'KI-Berater · GPT/Claude/Gemini',
+                icon: Bot,
+                accent: 'emerald',
+                onSelect: () => {
+                  setSettingsSubTab('analytics');
+                  setActiveTab('settings');
+                },
+              },
+              {
+                id: 'nav-set-analytics',
+                label: 'Auswertungen & Diagramme',
+                icon: BarChart3,
+                accent: 'cyan',
+                onSelect: () => {
+                  setSettingsSubTab('analytics');
+                  setActiveTab('settings');
+                },
+              },
+              {
+                id: 'nav-set-edit',
+                label: 'Alles bearbeiten',
+                icon: SlidersHorizontal,
+                accent: 'cyan',
+                onSelect: () => {
+                  setSettingsSubTab('edit');
+                  setActiveTab('settings');
+                },
+              },
+              {
+                id: 'nav-set-import',
+                label: 'Google Health & Xiaomi',
+                icon: Activity,
+                accent: 'cyan',
+                onSelect: () => {
+                  setSettingsSubTab('import');
+                  setActiveTab('settings');
+                },
+              },
+              {
+                id: 'nav-set-updates',
+                label: `Update · v${NEXT_UPCOMING_UPDATE.version}`,
+                icon: RefreshCw,
+                accent: 'emerald',
+                onSelect: () => {
+                  setSettingsSubTab('updates');
+                  setActiveTab('settings');
+                },
+              },
+            ]}
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              aria-current={activeTab === 'settings' ? 'page' : undefined}
+              className={`w-full min-h-[48px] rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                activeTab === 'settings'
+                  ? 'bg-emerald-500/15 text-emerald-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Settings className="h-[18px] w-[18px]" aria-hidden="true" />
+              <span className="text-[10px] font-medium whitespace-nowrap">Settings</span>
+            </button>
+          </HoverActionMenu>
+
+          <HoverActionMenu
+            menuLabel="Scannen Hovermenü"
+            headerTitle="Foto-Import"
+            position="above"
+            align="right"
+            actions={[
+              {
+                id: 'nav-scan-supp',
+                label: 'Supplement scannen',
+                icon: Camera,
+                accent: 'emerald',
+                onSelect: () => setScanModalOpen(true),
+              },
+              {
+                id: 'nav-scan-blood',
+                label: 'Blutwerte-Foto scannen',
+                icon: TestTube2,
+                accent: 'cyan',
+                onSelect: () => setBloodworkModalOpen(true),
+              },
+            ]}
+          >
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.95 }}
+              onClick={() => setScanModalOpen(true)}
+              aria-label="Neues Supplement per Dual-Foto scannen"
+              className="w-full min-h-[48px] rounded-2xl bg-gradient-to-br from-emerald-400 to-cyan-400 text-slate-950 font-semibold flex flex-col items-center justify-center gap-0.5 shadow-[0_8px_22px_-6px_rgba(16,185,129,0.75)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <Plus className="h-[18px] w-[18px] stroke-[2.6]" aria-hidden="true" />
+              <span className="text-[10px] font-bold whitespace-nowrap">Scannen</span>
+            </motion.button>
+          </HoverActionMenu>
+        </div>
+      </nav>
+    </PhoneViewportShell>
+  );
+}

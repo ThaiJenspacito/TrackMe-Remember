@@ -1,0 +1,6 @@
+{
+  "name": "Supplement Reminder",
+  "description": "Mobile-first Bio-Health App für intelligente Supplement-Einnahmeplanung mit Dual-Foto-KI-Scan, Chronobiologie-Optimierung sowie Push- und E-Mail-Erinnerungen.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
