@@ -6,6 +6,8 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  Bluetooth,
+  BluetoothConnected,
   Bot,
   CalendarDays,
   Camera,
@@ -163,6 +165,9 @@ interface SettingsViewProps {
   onApplyVitals: (snapshot: HealthVitalsSnapshot | null) => void;
   onOpenBloodworkScan: () => void;
   onClearBloodwork: () => void;
+  onOpenBluetoothFitband?: () => void;
+  connectedFitbandName?: string | null;
+  liveFitbandBpm?: number | null;
   onOpenBackupTab: () => void;
   onResetDemo: () => void;
 }
@@ -213,6 +218,9 @@ export default function SettingsView({
   onApplyVitals,
   onOpenBloodworkScan,
   onClearBloodwork,
+  onOpenBluetoothFitband,
+  connectedFitbandName = null,
+  liveFitbandBpm = null,
   onOpenBackupTab,
   onResetDemo,
 }: SettingsViewProps) {
@@ -2198,6 +2206,58 @@ export default function SettingsView({
                 </button>
               </div>
             )}
+          </section>
+          )}
+
+          {visibilityPrefs.showHealthVitals && onOpenBluetoothFitband && (
+          <section
+            aria-label="Bluetooth Fitband Kopplung"
+            className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-cyan-400/20 p-4 space-y-3"
+          >
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-cyan-300">
+                  {connectedFitbandName ? (
+                    <BluetoothConnected className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                  ) : (
+                    <Bluetooth className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>Web Bluetooth · BLE Fitbands</span>
+                </div>
+                <h2 className="font-display text-base font-semibold text-white mt-0.5">
+                  Fitband direkt koppeln
+                </h2>
+                <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                  Kopple Xiaomi Smart Band, Amazfit, Garmin, Polar, Fitbit oder Whoop direkt per
+                  Bluetooth für Live-Puls, HRV und Akkustand.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenBluetoothFitband}
+              className={`w-full min-h-[46px] px-4 rounded-2xl font-semibold text-xs flex items-center justify-center gap-2 transition-colors ${
+                connectedFitbandName
+                  ? 'bg-emerald-500/18 hover:bg-emerald-500/26 border border-emerald-400/35 text-emerald-200'
+                  : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950'
+              }`}
+            >
+              {connectedFitbandName ? (
+                <>
+                  <BluetoothConnected className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    Verbunden: {connectedFitbandName}
+                    {liveFitbandBpm ? ` (${liveFitbandBpm} bpm)` : ''}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Bluetooth className="h-4 w-4" aria-hidden="true" />
+                  <span>Fitband per Bluetooth koppeln</span>
+                </>
+              )}
+            </button>
           </section>
           )}
 

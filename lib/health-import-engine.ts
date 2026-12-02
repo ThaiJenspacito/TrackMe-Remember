@@ -1,4 +1,4 @@
-export type HealthSource = 'google_health' | 'xiaomi';
+export type HealthSource = 'google_health' | 'xiaomi' | 'bluetooth_fitband';
 
 export interface BloodPressureMetric {
   systolic: number;

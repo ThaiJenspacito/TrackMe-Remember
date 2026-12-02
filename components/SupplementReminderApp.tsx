@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   BarChart3,
   Bell,
+  Bluetooth,
+  BluetoothConnected,
   Bot,
   CalendarClock,
   CalendarDays,
@@ -132,6 +134,23 @@ import TimelineView from './TimelineView';
 import RemindersView from './RemindersView';
 import SettingsView, { type SettingsSubTab } from './SettingsView';
 import DriveBackupSection from './DriveBackupSection';
+import {
+  computeAppBadgeState,
+  syncDynamicDocumentFavicon,
+  syncNativeAppIconBadge,
+} from '@/lib/app-badge-engine';
+import {
+  calculateRmssdHrvMs,
+  connectFitbandBluetooth,
+  formatBluetoothErrorDE,
+  mergeFitbandReadingIntoVitals,
+  type ActiveFitbandSession,
+  type FitbandDeviceInfo,
+  type FitbandLiveReading,
+  type SavedFitbandSummary,
+} from '@/lib/bluetooth-fitband-engine';
+import BluetoothFitbandModal from './BluetoothFitbandModal';
+import PhoneIconBadgeModal from './PhoneIconBadgeModal';
 import DualPhotoUploadModal from './DualPhotoUploadModal';
 import PushBannerOverlay from './PushBannerOverlay';
 import EmailPreviewModal from './EmailPreviewModal';
@@ -157,6 +176,7 @@ const STORAGE_KEYS = {
   appUpdate: 'supplement-reminder:v1:app-update',
   visibilityPrefs: 'supplement-reminder:v1:visibility-prefs',
   supplementViewMode: 'supplement-reminder:v1:supp-view-mode',
+  savedFitband: 'supplement-reminder:v1:saved-fitband',
 };
 
 export default function SupplementReminderApp() {
@@ -200,6 +220,16 @@ export default function SupplementReminderApp() {
   const [bloodworkModalOpen, setBloodworkModalOpen] = useState(false);
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [healthImportModalOpen, setHealthImportModalOpen] = useState(false);
+  const [appIconBadgeModalOpen, setAppIconBadgeModalOpen] = useState(false);
+  const [bluetoothModalOpen, setBluetoothModalOpen] = useState(false);
+  const [fitbandStatus, setFitbandStatus] = useState<'idle' | 'connecting' | 'connected'>('idle');
+  const [connectedFitband, setConnectedFitband] = useState<FitbandDeviceInfo | null>(null);
+  const [liveFitbandReading, setLiveFitbandReading] = useState<FitbandLiveReading | null>(null);
+  const [savedFitband, setSavedFitband] = useState<SavedFitbandSummary | null>(null);
+  const [fitbandError, setFitbandError] = useState<string | null>(null);
+  const fitbandSessionRef = useRef<ActiveFitbandSession | null>(null);
+  const fitbandBpmSamplesRef = useRef<number[]>([]);
+  const fitbandRrBufferRef = useRef<number[]>([]);
   const [pushBannerVisible, setPushBannerVisible] = useState(false);
   const [pushTarget, setPushTarget] = useState<SupplementItem | null>(null);
   const [reminderFeedback, setReminderFeedback] = useState<string | null>(null);
@@ -489,6 +519,9 @@ export default function SupplementReminderApp() {
       window.localStorage.setItem(STORAGE_KEYS.appUpdate, JSON.stringify(appUpdateState));
       window.localStorage.setItem(STORAGE_KEYS.visibilityPrefs, JSON.stringify(visibilityPrefs));
       window.localStorage.setItem(STORAGE_KEYS.supplementViewMode, supplementViewMode);
+      if (savedFitband) {
+        window.localStorage.setItem(STORAGE_KEYS.savedFitband, JSON.stringify(savedFitband));
+      }
     } catch {
       // Ignore storage quota issues
     }
@@ -499,8 +532,33 @@ export default function SupplementReminderApp() {
     appUpdateState,
     visibilityPrefs,
     supplementViewMode,
+    savedFitband,
     hydrated,
   ]);
+
+  // Hydrate last paired Fitband summary and clean up BLE session on unmount
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      try {
+        const rawFitband = window.localStorage.getItem(STORAGE_KEYS.savedFitband);
+        if (rawFitband) {
+          const parsed = JSON.parse(rawFitband) as SavedFitbandSummary;
+          if (parsed && typeof parsed.name === 'string') {
+            setSavedFitband(parsed);
+          }
+        }
+      } catch {
+        // Ignore storage read errors
+      }
+    });
+    return () => {
+      active = false;
+      void fitbandSessionRef.current?.disconnect();
+      fitbandSessionRef.current = null;
+    };
+  }, []);
 
   const sortedSupplements = useMemo(
     () => sortSupplementsChronologically(supplements),
@@ -531,6 +589,46 @@ export default function SupplementReminderApp() {
     () => calculateDailyProgress(todaysSupplements, takenToday),
     [todaysSupplements, takenToday]
   );
+
+  const appIconBadgeEnabled = settings.appIconBadgeEnabled !== false;
+  const appIconBadgeMode = settings.appIconBadgeMode ?? 'remaining';
+
+  const appBadgeState = useMemo(
+    () =>
+      computeAppBadgeState({
+        takenCount: progress.takenCount,
+        totalCount: progress.totalCount,
+        percentage: progress.percentage,
+        mode: appIconBadgeMode,
+        enabled: appIconBadgeEnabled,
+      }),
+    [
+      progress.takenCount,
+      progress.totalCount,
+      progress.percentage,
+      appIconBadgeMode,
+      appIconBadgeEnabled,
+    ]
+  );
+
+  // Sync Bio-Tagesziel progress onto smartphone home-screen icon (Badging API) & live browser favicon
+  useEffect(() => {
+    const currentBadgeState = computeAppBadgeState({
+      takenCount: progress.takenCount,
+      totalCount: progress.totalCount,
+      percentage: progress.percentage,
+      mode: appIconBadgeMode,
+      enabled: appIconBadgeEnabled,
+    });
+    void syncNativeAppIconBadge(currentBadgeState);
+    syncDynamicDocumentFavicon(currentBadgeState, appIconBadgeEnabled);
+  }, [
+    progress.takenCount,
+    progress.totalCount,
+    progress.percentage,
+    appIconBadgeEnabled,
+    appIconBadgeMode,
+  ]);
 
   const visibleOverviewTabs = useMemo(
     () => getVisibleOverviewTabs(visibilityPrefs),
@@ -926,6 +1024,103 @@ export default function SupplementReminderApp() {
     }
   };
 
+  const handleConnectFitband = async (acceptAllDevices = false) => {
+    setFitbandError(null);
+    setFitbandStatus('connecting');
+    fitbandBpmSamplesRef.current = [];
+    fitbandRrBufferRef.current = [];
+
+    try {
+      await fitbandSessionRef.current?.disconnect();
+      fitbandSessionRef.current = null;
+
+      const session = await connectFitbandBluetooth({
+        acceptAllDevices,
+        onHeartRateSample: (sample) => {
+          const nextSamples = [...fitbandBpmSamplesRef.current.slice(-59), sample.bpm];
+          fitbandBpmSamplesRef.current = nextSamples;
+
+          if (sample.rrIntervalsMs.length > 0) {
+            fitbandRrBufferRef.current = [
+              ...fitbandRrBufferRef.current.slice(-40),
+              ...sample.rrIntervalsMs,
+            ];
+          }
+
+          const minBpm = Math.min(...nextSamples);
+          const avgBpm = Math.round(
+            nextSamples.reduce((sum, v) => sum + v, 0) / nextSamples.length
+          );
+          const hrvRmssdMs = calculateRmssdHrvMs(fitbandRrBufferRef.current);
+
+          const reading: FitbandLiveReading = {
+            bpm: sample.bpm,
+            minBpm,
+            avgBpm,
+            hrvRmssdMs,
+            sensorContactDetected: sample.sensorContactDetected,
+            sampleCount: nextSamples.length,
+            updatedAt: new Date().toISOString(),
+          };
+          setLiveFitbandReading(reading);
+          setSavedFitband((prev) => ({
+            id: prev?.id ?? session.info.id,
+            name: prev?.name ?? session.info.name,
+            manufacturer: prev?.manufacturer ?? session.info.manufacturer,
+            lastBatteryPercent: prev?.lastBatteryPercent ?? session.info.batteryPercent,
+            lastBpm: reading.bpm,
+            lastHrvMs: reading.hrvRmssdMs,
+            lastSyncedAt: reading.updatedAt,
+          }));
+        },
+        onDisconnected: () => {
+          fitbandSessionRef.current = null;
+          setFitbandStatus('idle');
+          setConnectedFitband(null);
+        },
+      });
+
+      fitbandSessionRef.current = session;
+      setConnectedFitband(session.info);
+      setLiveFitbandReading(null);
+      setFitbandStatus('connected');
+      setSavedFitband({
+        id: session.info.id,
+        name: session.info.name,
+        manufacturer: session.info.manufacturer,
+        lastBatteryPercent: session.info.batteryPercent,
+        lastBpm: null,
+        lastHrvMs: null,
+        lastSyncedAt: session.info.connectedAt,
+      });
+      triggerHapticFeedback('supplement_taken', { enabled: settings.hapticsEnabled });
+    } catch (err) {
+      setFitbandStatus('idle');
+      setConnectedFitband(null);
+      setFitbandError(formatBluetoothErrorDE(err));
+    }
+  };
+
+  const handleDisconnectFitband = async () => {
+    await fitbandSessionRef.current?.disconnect();
+    fitbandSessionRef.current = null;
+    setFitbandStatus('idle');
+    setConnectedFitband(null);
+    setLiveFitbandReading(null);
+    setFitbandError(null);
+  };
+
+  const handleSyncFitbandToVitals = () => {
+    if (!connectedFitband || !liveFitbandReading) return;
+    const merged = mergeFitbandReadingIntoVitals({
+      existing: healthVitals,
+      deviceName: connectedFitband.name,
+      reading: liveFitbandReading,
+    });
+    setHealthVitals(merged);
+    triggerHapticFeedback('supplement_taken', { enabled: settings.hapticsEnabled });
+  };
+
   return (
     <HoverMenuEnabledContext.Provider value={visibilityPrefs.showHoverMenus}>
     <PhoneViewportShell
@@ -985,6 +1180,33 @@ export default function SupplementReminderApp() {
               });
             }}
           />
+          <PhoneIconBadgeModal
+            open={appIconBadgeModalOpen}
+            onClose={() => setAppIconBadgeModalOpen(false)}
+            badgeState={appBadgeState}
+            enabled={appIconBadgeEnabled}
+            mode={appIconBadgeMode}
+            platformStyle={settings.platformStyle}
+            onToggleEnabled={(next) =>
+              setSettings((prev) => ({ ...prev, appIconBadgeEnabled: next }))
+            }
+            onChangeMode={(mode) =>
+              setSettings((prev) => ({ ...prev, appIconBadgeMode: mode }))
+            }
+          />
+          <BluetoothFitbandModal
+            open={bluetoothModalOpen}
+            onClose={() => setBluetoothModalOpen(false)}
+            status={fitbandStatus}
+            connectedDevice={connectedFitband}
+            liveReading={liveFitbandReading}
+            savedFitband={savedFitband}
+            errorMessage={fitbandError}
+            onConnect={handleConnectFitband}
+            onDisconnect={handleDisconnectFitband}
+            onSyncToVitals={handleSyncFitbandToVitals}
+            onOpenFileImport={() => setHealthImportModalOpen(true)}
+          />
         </>
       }
     >
@@ -1007,7 +1229,7 @@ export default function SupplementReminderApp() {
                     {formattedDateDE}
                   </p>
                   <h1 className="font-display text-[22px] font-bold tracking-tight text-white truncate">
-                    Supplement Reminder
+                    Health Planner
                   </h1>
                 </div>
 
@@ -1022,6 +1244,32 @@ export default function SupplementReminderApp() {
                       <span>Demo laden</span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => setBluetoothModalOpen(true)}
+                    aria-label={
+                      connectedFitband
+                        ? `Bluetooth Fitband verbunden: ${connectedFitband.name}`
+                        : 'Fitband per Bluetooth koppeln'
+                    }
+                    className={`min-h-[44px] min-w-[44px] px-2.5 rounded-2xl border flex items-center justify-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+                      connectedFitband
+                        ? 'bg-emerald-500/16 border-emerald-400/35 text-emerald-300 hover:bg-emerald-500/24'
+                        : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.09] text-cyan-300'
+                    }`}
+                  >
+                    {connectedFitband ? (
+                      <BluetoothConnected className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Bluetooth className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                    {liveFitbandReading && (
+                      <span className="font-mono tabular-nums text-[11px] font-semibold">
+                        {liveFitbandReading.bpm}
+                      </span>
+                    )}
+                  </button>
 
                   <HoverActionMenu
                     menuLabel="Einstellungen Schnellmenü"
@@ -1134,7 +1382,7 @@ export default function SupplementReminderApp() {
                 </div>
               </header>
 
-              {/* 3D Daily Bio Progress Ring */}
+              {/* Compact Daily Bio Progress Summary */}
               {visibilityPrefs.showBioRing && (
                 <BioProgressRing3D
                   takenCount={progress.takenCount}
@@ -1144,6 +1392,9 @@ export default function SupplementReminderApp() {
                   synergyCount={synergyCount}
                   resolvedConflictCount={resolvedConflictCount}
                   onQuickTakeNext={handleMarkTaken}
+                  appIconBadgeEnabled={appIconBadgeEnabled}
+                  appIconBadgeLabel={appBadgeState.iconBadgeLabel}
+                  onOpenAppIconBadge={() => setAppIconBadgeModalOpen(true)}
                 />
               )}
 
@@ -1951,6 +2202,9 @@ export default function SupplementReminderApp() {
                     <HealthVitalsCard
                       vitals={healthVitals}
                       onOpenImport={() => setHealthImportModalOpen(true)}
+                      onOpenBluetoothFitband={() => setBluetoothModalOpen(true)}
+                      connectedFitbandName={connectedFitband?.name ?? null}
+                      liveFitbandBpm={liveFitbandReading?.bpm ?? null}
                     />
                   )}
 
@@ -2138,6 +2392,9 @@ export default function SupplementReminderApp() {
                 onApplyVitals={(snap) => setHealthVitals(snap)}
                 onOpenBloodworkScan={() => setBloodworkModalOpen(true)}
                 onClearBloodwork={() => setBloodwork(null)}
+                onOpenBluetoothFitband={() => setBluetoothModalOpen(true)}
+                connectedFitbandName={connectedFitband?.name ?? null}
+                liveFitbandBpm={liveFitbandReading?.bpm ?? null}
                 onOpenBackupTab={() => setActiveTab('reminders')}
                 onResetDemo={handleResetDemo}
               />

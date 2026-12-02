@@ -70,6 +70,7 @@ export interface TimeSlotDefinition {
 
 export type SnoozeMinutes = 10 | 15 | 30;
 export type NotificationPlatformStyle = 'ios' | 'android';
+export type AppIconBadgeMode = 'remaining' | 'percentage';
 
 export interface ReminderSettings {
   pushEnabled: boolean;
@@ -81,6 +82,8 @@ export interface ReminderSettings {
   quietHoursEnd: string; // HH:MM
   platformStyle: NotificationPlatformStyle;
   hapticsEnabled: boolean;
+  appIconBadgeEnabled?: boolean;
+  appIconBadgeMode?: AppIconBadgeMode;
 }
 
 export interface TakenTodayMap {

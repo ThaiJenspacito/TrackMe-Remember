@@ -24,18 +24,30 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Supplement Reminder — Chronobiologische Bio-Health Planung',
+  title: 'Health Planner — Chronobiologische Bio-Health Planung',
   description:
     'Mobile-first Bio-Health App für intelligente Supplement-Einnahmeplanung mit Dual-Foto-KI-Scan, Chronobiologie-Optimierung sowie Push- und E-Mail-Erinnerungen.',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'Health Planner',
+  },
+  icons: {
+    icon: [
+      { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+    ],
+    apple: '/apple-touch-icon.png',
+  },
   openGraph: {
-    title: 'Supplement Reminder',
+    title: 'Health Planner',
     description:
       'Mobile-first Bio-Health App für intelligente Supplement-Einnahmeplanung mit Dual-Foto-KI-Scan, Chronobiologie-Optimierung sowie Push- und E-Mail-Erinnerungen.',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Supplement Reminder',
+    title: 'Health Planner',
     description:
       'Mobile-first Bio-Health App für intelligente Supplement-Einnahmeplanung mit Dual-Foto-KI-Scan, Chronobiologie-Optimierung sowie Push- und E-Mail-Erinnerungen.',
   },

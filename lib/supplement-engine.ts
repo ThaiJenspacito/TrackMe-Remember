@@ -267,6 +267,8 @@ export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
   quietHoursEnd: '06:30',
   platformStyle: 'ios',
   hapticsEnabled: true,
+  appIconBadgeEnabled: true,
+  appIconBadgeMode: 'remaining',
 };
 
 export function parseTimeToMinutes(hhmm: string): number {

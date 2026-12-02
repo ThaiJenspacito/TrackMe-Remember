@@ -3,6 +3,8 @@
 import React from 'react';
 import {
   Activity,
+  Bluetooth,
+  BluetoothConnected,
   Download,
   HeartPulse,
   Moon,
@@ -17,11 +19,17 @@ import {
 interface HealthVitalsCardProps {
   vitals: HealthVitalsSnapshot | null;
   onOpenImport: () => void;
+  onOpenBluetoothFitband?: () => void;
+  connectedFitbandName?: string | null;
+  liveFitbandBpm?: number | null;
 }
 
 export default function HealthVitalsCard({
   vitals,
   onOpenImport,
+  onOpenBluetoothFitband,
+  connectedFitbandName = null,
+  liveFitbandBpm = null,
 }: HealthVitalsCardProps) {
   return (
     <section
@@ -42,14 +50,35 @@ export default function HealthVitalsCard({
           </h2>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenImport}
-          className="min-h-[40px] px-3 rounded-xl bg-cyan-500/14 hover:bg-cyan-500/24 border border-cyan-400/30 text-xs font-semibold text-cyan-200 flex items-center gap-1.5 shrink-0 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
-        >
-          <Download className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Importieren</span>
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenBluetoothFitband && (
+            <button
+              type="button"
+              onClick={onOpenBluetoothFitband}
+              aria-label="Fitband per Bluetooth koppeln"
+              className={`min-h-[40px] px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+                connectedFitbandName
+                  ? 'bg-emerald-500/16 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/24'
+                  : 'bg-white/[0.06] border-white/[0.12] text-slate-200 hover:bg-white/[0.12]'
+              }`}
+            >
+              {connectedFitbandName ? (
+                <BluetoothConnected className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+              ) : (
+                <Bluetooth className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+              )}
+              <span>{liveFitbandBpm ? `${liveFitbandBpm} bpm` : 'Fitband'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenImport}
+            className="min-h-[40px] px-3 rounded-xl bg-cyan-500/14 hover:bg-cyan-500/24 border border-cyan-400/30 text-xs font-semibold text-cyan-200 flex items-center gap-1.5 shrink-0 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Import</span>
+          </button>
+        </div>
       </div>
 
       {vitals ? (

@@ -1,0 +1,39 @@
+{
+  "packageId": "app.healthplanner.twa",
+  "host": "ais-pre-evq4meld4mlsht33ctjx2k-25954545911.asia-east1.run.app",
+  "name": "Health Planner",
+  "launcherName": "Health Plan",
+  "display": "standalone",
+  "themeColor": "#070B14",
+  "themeColorDark": "#04070E",
+  "navigationColor": "#070B14",
+  "navigationColorDark": "#04070E",
+  "navigationDividerColor": "#0D1424",
+  "navigationDividerColorDark": "#0D1424",
+  "backgroundColor": "#070B14",
+  "enableNotifications": true,
+  "startUrl": "/",
+  "iconUrl": "https://ais-pre-evq4meld4mlsht33ctjx2k-25954545911.asia-east1.run.app/pwa-512x512.png",
+  "maskableIconUrl": "https://ais-pre-evq4meld4mlsht33ctjx2k-25954545911.asia-east1.run.app/pwa-maskable-512x512.png",
+  "splashScreenFadeOutDuration": 250,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "healthplanner"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://ais-pre-evq4meld4mlsht33ctjx2k-25954545911.asia-east1.run.app/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://ais-pre-evq4meld4mlsht33ctjx2k-25954545911.asia-east1.run.app/",
+  "minSdkVersion": 21,
+  "orientation": "portrait"
+}
