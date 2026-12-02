@@ -23,6 +23,8 @@ interface FastingAndMoodSectionProps {
   todayKey: string;
   fastingDays: FastingDaysMap;
   moodHistory: MoodHistoryMap;
+  showFasting?: boolean;
+  showMood?: boolean;
   onToggleTodayFasting: (protocol: FastingProtocol) => void;
   onChangeTodayFastingProtocol: (protocol: FastingProtocol) => void;
   onRecordTodayMood: (mood: MoodLevel, note?: string) => void;
@@ -62,6 +64,8 @@ export default function FastingAndMoodSection({
   todayKey,
   fastingDays,
   moodHistory,
+  showFasting = true,
+  showMood = true,
   onToggleTodayFasting,
   onChangeTodayFastingProtocol,
   onRecordTodayMood,
@@ -81,9 +85,12 @@ export default function FastingAndMoodSection({
 
   const activeProtocol = todayFasting?.protocol ?? selectedProtocol;
 
+  if (!showFasting && !showMood) return null;
+
   return (
     <div className="space-y-4">
       {/* FASTING DAYS CARD */}
+      {showFasting && (
       <section
         aria-label="Fasten Tage erfassen"
         className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 shadow-[0_20px_42px_-18px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.1)] space-y-3.5"
@@ -193,8 +200,10 @@ export default function FastingAndMoodSection({
           </p>
         )}
       </section>
+      )}
 
       {/* END-OF-DAY MOOD CHECK-IN CARD */}
+      {showMood && (
       <section
         aria-label="Tagesende Befinden Abfrage"
         className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 shadow-[0_20px_42px_-18px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.1)] space-y-3.5"
@@ -307,6 +316,7 @@ export default function FastingAndMoodSection({
           })}
         </div>
       </section>
+      )}
     </div>
   );
 }

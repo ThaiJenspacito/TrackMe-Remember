@@ -16,7 +16,7 @@ import type {
   SnoozeMinutes,
   SupplementItem,
 } from '@/types/supplement';
-import { SLOT_BY_ID } from '@/lib/supplement-engine';
+import { SLOT_BY_ID, formatDaysOfWeekDE } from '@/lib/supplement-engine';
 
 interface RemindersViewProps {
   settings: ReminderSettings;
@@ -369,7 +369,7 @@ export default function RemindersView({
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-100 truncate">{item.name}</p>
                 <p className="text-[11px] text-slate-400 truncate font-mono tabular-nums mt-0.5">
-                  {item.recommendedTime} Uhr · {SLOT_BY_ID[item.timeSlot]?.label}
+                  {item.recommendedTime} Uhr · {formatDaysOfWeekDE(item.daysOfWeek)} · {SLOT_BY_ID[item.timeSlot]?.label}
                 </p>
               </div>
               <button

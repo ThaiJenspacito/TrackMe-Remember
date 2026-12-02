@@ -25,6 +25,13 @@ export interface BioAdvisorContext {
   }>;
   weeklyAdherencePercent: number;
   currentStreakDays: number;
+  weeklyHistory?: Array<{
+    dateKey: string;
+    weekdayShort: string;
+    percent: number;
+    takenCount: number;
+    totalCount: number;
+  }>;
   waterIntakeMl: number;
   waterGoalMl: number;
   routinesCompleted: number;
@@ -138,6 +145,22 @@ export function isValidAiProvider(value: unknown): value is AiProviderId {
   return value === 'gemini' || value === 'gpt' || value === 'claude' || value === 'grok';
 }
 
+export function isPlaceholderSecret(raw: string | undefined): boolean {
+  if (!raw) return true;
+  const trimmed = raw.trim();
+  if (trimmed.length < 8) return true;
+  const upper = trimmed.toUpperCase();
+  return (
+    upper.startsWith('DEIN_') ||
+    upper.startsWith('YOUR_') ||
+    upper.startsWith('REPLACE_') ||
+    upper.startsWith('PLACEHOLDER') ||
+    upper.includes('API_KEY_HERE') ||
+    upper.includes('HIER_EINTRAGEN') ||
+    trimmed.startsWith('<')
+  );
+}
+
 export function getProviderDescriptor(id: AiProviderId): AiProviderDescriptor {
   return (
     AI_PROVIDER_CATALOG.find((item) => item.id === id) ?? AI_PROVIDER_CATALOG[0]
@@ -180,6 +203,14 @@ export function buildBioAdvisorContextText(ctx: BioAdvisorContext): string {
     });
   } else {
     lines.push('Aktive Supplements: keine erfasst');
+  }
+
+  if (ctx.weeklyHistory && ctx.weeklyHistory.length > 0) {
+    const historySummary = ctx.weeklyHistory
+      .slice(-7)
+      .map((d) => `${d.weekdayShort} (${d.dateKey}): ${d.takenCount}/${d.totalCount} (${d.percent}%)`)
+      .join(' | ');
+    lines.push(`Supplement-History (7 Tage): ${historySummary}`);
   }
 
   if (ctx.sportSessions.length > 0) {

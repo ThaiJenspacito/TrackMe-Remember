@@ -72,3 +72,47 @@ test('formatBackupFilename builds deterministic sortable German-friendly filenam
   const filename = formatBackupFilename(new Date(2026, 10, 30, 9, 5));
   assert.equal(filename, 'supplement-reminder-backup-2026-11-30_09-05.json');
 });
+
+test('backup preserves visibilityPrefs, supplementViewMode, and supplement daysOfWeek', () => {
+  const customSupplements = INITIAL_DEMO_SUPPLEMENTS.map((item, idx) =>
+    idx === 0 ? { ...item, daysOfWeek: [1, 3, 5] as (0 | 1 | 2 | 3 | 4 | 5 | 6)[] } : item
+  );
+
+  const payload = createBackupPayload({
+    supplements: customSupplements,
+    takenToday: {},
+    takenDateKey: '2026-12-01',
+    historyMap: createInitialSeedHistory(new Date(2026, 11, 1)),
+    settings: DEFAULT_REMINDER_SETTINGS,
+    water: INITIAL_WATER_STATE,
+    routines: INITIAL_MORNING_ROUTINES,
+    routinesCompletedToday: {},
+    visibilityPrefs: {
+      showBioRing: false,
+      showQuickStatusStrip: false,
+      showCompactTimeline: false,
+      showWeightControl: false,
+      showFastingTracker: false,
+      showDailyMood: false,
+      showWaterTracker: true,
+      showMorningRoutines: false,
+      showSportPlanner: false,
+      showHealthVitals: false,
+      showBloodwork: true,
+      showWeeklyTrend: true,
+      showAiAdvisor: true,
+      showHoverMenus: false,
+    },
+    supplementViewMode: 'list',
+  });
+
+  const parsed = parseAndValidateBackupPayload(JSON.stringify(payload));
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.payload.supplementViewMode, 'list');
+    assert.equal(parsed.payload.visibilityPrefs?.showQuickStatusStrip, false);
+    assert.equal(parsed.payload.visibilityPrefs?.showHoverMenus, false);
+    assert.equal(parsed.payload.visibilityPrefs?.showBloodwork, true);
+    assert.deepEqual(parsed.payload.supplements[0].daysOfWeek, [1, 3, 5]);
+  }
+});

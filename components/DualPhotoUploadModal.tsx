@@ -20,11 +20,15 @@ import type {
   GeminiScanAnalysis,
   SupplementItem,
   TimeSlotId,
+  WeekdayIndex,
 } from '@/types/supplement';
 import {
+  ALL_WEEKDAYS,
   SLOT_BY_ID,
   TIME_SLOTS,
   VALID_DOSAGE_FORMS,
+  WEEKDAY_OPTIONS,
+  toggleWeekdayInSchedule,
 } from '@/lib/supplement-engine';
 
 interface DualPhotoUploadModalProps {
@@ -77,6 +81,7 @@ export default function DualPhotoUploadModal({
   const [editForm, setEditForm] = useState<DosageForm>('Kapsel');
   const [editSlot, setEditSlot] = useState<TimeSlotId>('breakfast');
   const [editTime, setEditTime] = useState('08:15');
+  const [editDaysOfWeek, setEditDaysOfWeek] = useState<WeekdayIndex[]>([...ALL_WEEKDAYS]);
 
   // Manual entry fallback fields
   const [manualName, setManualName] = useState('');
@@ -95,6 +100,7 @@ export default function DualPhotoUploadModal({
     setBackPhoto(null);
     setErrorMsg(null);
     setPreview(null);
+    setEditDaysOfWeek([...ALL_WEEKDAYS]);
     setManualName('');
     setManualBrand('');
     setManualDosage('');
@@ -246,6 +252,7 @@ export default function DualPhotoUploadModal({
       additives: preview.additives,
       timeSlot: editSlot,
       recommendedTime: editTime || SLOT_BY_ID[editSlot].defaultTime,
+      daysOfWeek: editDaysOfWeek,
       whyThisTime: preview.whyThisTime,
       conflictResolution: preview.conflictResolution ?? null,
       synergies: preview.synergies,
@@ -761,6 +768,48 @@ export default function DualPhotoUploadModal({
                             onChange={(e) => setEditTime(e.target.value)}
                             className="w-full min-h-[42px] rounded-xl bg-[#070B14]/85 border border-white/[0.12] px-2.5 text-xs font-mono text-white focus:outline-none focus:border-emerald-400"
                           />
+                        </div>
+                      </div>
+
+                      {/* Weekday Selector (daysOfWeek) */}
+                      <div className="space-y-1.5 pt-1">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-slate-400">Einnahme-Wochentage</span>
+                          <button
+                            type="button"
+                            onClick={() => setEditDaysOfWeek([...ALL_WEEKDAYS])}
+                            className="text-[10px] text-cyan-300 hover:underline"
+                          >
+                            Täglich
+                          </button>
+                        </div>
+                        <div
+                          role="group"
+                          aria-label="Wochentage auswählen"
+                          className="grid grid-cols-7 gap-1"
+                        >
+                          {WEEKDAY_OPTIONS.map((day) => {
+                            const active = editDaysOfWeek.includes(day.id);
+                            return (
+                              <button
+                                key={`scan-day-${day.id}`}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() =>
+                                  setEditDaysOfWeek((prev) =>
+                                    toggleWeekdayInSchedule(prev, day.id)
+                                  )
+                                }
+                                className={`min-h-[34px] rounded-lg text-[10px] font-semibold transition-colors ${
+                                  active
+                                    ? 'bg-emerald-500 text-slate-950'
+                                    : 'bg-[#070B14] border border-white/[0.1] text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                {day.short}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     </div>

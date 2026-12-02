@@ -5,10 +5,15 @@ import {
   buildWeeklyIntakeStats,
   calculateDailyProgress,
   createInitialSeedHistory,
+  filterSupplementsForDate,
+  formatDaysOfWeekDE,
   groupSupplementsBySlot,
+  isSupplementScheduledForDate,
   isTimeInQuietHours,
+  normalizeDaysOfWeek,
   normalizeGeminiScanResult,
   optimizeScheduleWithRules,
+  toggleWeekdayInSchedule,
 } from './supplement-engine';
 
 test('demo seed initializes 3 distinct supplements with chronological slots', () => {
@@ -150,5 +155,30 @@ test('weekly intake stats computes 5-day streak initially and increments to 6 wh
   assert.equal(afterTodayDone.currentStreakDays, 6);
   assert.equal(afterTodayDone.completedDaysCount, 6);
   assert.ok(afterTodayDone.weeklyAveragePercent > beforeTodayDone.weeklyAveragePercent);
+});
+
+test('daysOfWeek helpers normalize, prevent empty schedule, filter by weekday, and format in German', () => {
+  assert.deepEqual(normalizeDaysOfWeek(undefined), [1, 2, 3, 4, 5, 6, 0]);
+  assert.equal(formatDaysOfWeekDE(undefined), 'Täglich');
+  assert.equal(formatDaysOfWeekDE([1, 2, 3, 4, 5]), 'Mo–Fr');
+  assert.equal(formatDaysOfWeekDE([6, 0]), 'Sa, So');
+  assert.equal(formatDaysOfWeekDE([1, 3, 5]), 'Mo, Mi, Fr');
+
+  // Prevents removing the very last active weekday
+  assert.deepEqual(toggleWeekdayInSchedule([3], 3), [3]);
+  assert.deepEqual(toggleWeekdayInSchedule([1, 3, 5], 3), [1, 5]);
+  assert.deepEqual(toggleWeekdayInSchedule([1, 5], 3), [1, 3, 5]);
+
+  // 2026-12-01 is Tuesday (getDay() === 2)
+  const tuesday = new Date(2026, 11, 1, 9, 0, 0);
+  const monWedFri = { ...INITIAL_DEMO_SUPPLEMENTS[0], daysOfWeek: [1, 3, 5] as Array<0 | 1 | 2 | 3 | 4 | 5 | 6> };
+  const daily = { ...INITIAL_DEMO_SUPPLEMENTS[1], daysOfWeek: [1, 2, 3, 4, 5, 6, 0] as Array<0 | 1 | 2 | 3 | 4 | 5 | 6> };
+
+  assert.equal(isSupplementScheduledForDate(monWedFri, tuesday), false);
+  assert.equal(isSupplementScheduledForDate(daily, tuesday), true);
+
+  const split = filterSupplementsForDate([monWedFri, daily], tuesday);
+  assert.equal(split.scheduledToday.length, 1);
+  assert.equal(split.pausedToday.length, 1);
 });
 

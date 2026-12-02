@@ -37,6 +37,8 @@ interface TimelineViewProps {
   sportSessions: SportSessionItem[];
   sportCompletedToday: SportCompletedMap;
   water: WaterIntakeState;
+  showWater?: boolean;
+  showSport?: boolean;
   onToggleTaken: (id: string) => void;
   onToggleRoutine: (id: string) => void;
   onToggleSportSession: (id: string) => void;
@@ -57,6 +59,8 @@ export default function TimelineView({
   sportSessions,
   sportCompletedToday,
   water,
+  showWater = true,
+  showSport = true,
   onToggleTaken,
   onToggleRoutine,
   onToggleSportSession,
@@ -64,9 +68,22 @@ export default function TimelineView({
   const [filter, setFilter] = useState<TimelineFilter>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
+  const visibleFilterOptions = useMemo(
+    () => FILTER_OPTIONS.filter((opt) => opt.id !== 'sport' || showSport),
+    [showSport]
+  );
+
+  const effectiveFilter: TimelineFilter =
+    filter === 'sport' && !showSport ? 'all' : filter;
+
   const now = useMemo(() => new Date(), []);
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
   const nowLabel = formatMinutesToHHMM(nowMinutes);
+
+  const effectiveWater = useMemo(
+    () => (showWater ? water : { ...water, logs: [] }),
+    [showWater, water]
+  );
 
   const allEntries = useMemo(
     () =>
@@ -75,9 +92,9 @@ export default function TimelineView({
         takenToday,
         routines,
         routinesCompletedToday,
-        sportSessions,
+        sportSessions: showSport ? sportSessions : [],
         sportCompletedToday,
-        water,
+        water: effectiveWater,
         now,
       }),
     [
@@ -85,16 +102,17 @@ export default function TimelineView({
       takenToday,
       routines,
       routinesCompletedToday,
+      showSport,
       sportSessions,
       sportCompletedToday,
-      water,
+      effectiveWater,
       now,
     ]
   );
 
   const filteredEntries = useMemo(
-    () => filterTimelineEntries(allEntries, filter),
-    [allEntries, filter]
+    () => filterTimelineEntries(allEntries, effectiveFilter),
+    [allEntries, effectiveFilter]
   );
 
   const progress = useMemo(() => getTimelineProgress(allEntries), [allEntries]);
@@ -169,8 +187,8 @@ export default function TimelineView({
           aria-label="Timeline filtern"
           className="flex items-center justify-between gap-1 p-1 rounded-2xl bg-slate-900/90 border border-white/[0.07]"
         >
-          {FILTER_OPTIONS.map((opt) => {
-            const active = filter === opt.id;
+          {visibleFilterOptions.map((opt) => {
+            const active = effectiveFilter === opt.id;
             return (
               <button
                 key={opt.id}

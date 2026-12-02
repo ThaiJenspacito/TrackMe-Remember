@@ -68,7 +68,7 @@ export default function IntakeTimelineStrip({
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 text-[11px] font-medium text-cyan-300/90">
             <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Supplements &amp; Sport</span>
+            <span>{sportSessions.length > 0 ? 'Supplements & Sport' : 'Supplements'}</span>
           </div>
           <h2 className="font-display text-base font-semibold text-slate-50 mt-0.5 tracking-tight">
             Tages-Timeline

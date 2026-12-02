@@ -7,12 +7,14 @@ import {
   AlertTriangle,
   BarChart3,
   Bot,
+  CalendarDays,
   Camera,
   Check,
   Cloud,
   Download,
   Droplets,
   Dumbbell,
+  Eye,
   FileUp,
   Flame,
   Frown,
@@ -43,7 +45,15 @@ import type {
   TimeSlotId,
 } from '@/types/supplement';
 import type { WeeklyIntakeStats } from '@/types/supplement-stats';
-import { TIME_SLOTS } from '@/lib/supplement-engine';
+import {
+  ALL_WEEKDAYS,
+  TIME_SLOTS,
+  WEEKDAY_OPTIONS,
+  WORKDAYS_ONLY,
+  formatDaysOfWeekDE,
+  normalizeDaysOfWeek,
+  toggleWeekdayInSchedule,
+} from '@/lib/supplement-engine';
 import type {
   MorningRoutineItem,
   RoutineCompletedMap,
@@ -101,11 +111,22 @@ import {
   type UpdateChannel,
   type UpdateCheckResult,
 } from '@/lib/update-engine';
+import {
+  ALL_HIDDEN_VISIBILITY_PREFS,
+  DEFAULT_VISIBILITY_PREFS,
+  MINIMAL_VISIBILITY_PREFS,
+  VISIBILITY_GROUPS,
+  VISIBILITY_TOGGLE_ITEMS,
+  countEnabledVisibilityModules,
+  toggleVisibilityGroup,
+  type AppVisibilityPrefs,
+  type VisibilityPrefKey,
+} from '@/lib/personalization-engine';
 import type { BioAdvisorContext } from '@/lib/ai-advisor-engine';
 import AiAdvisorPanel from './AiAdvisorPanel';
 import HoverActionMenu from './HoverActionMenu';
 
-export type SettingsSubTab = 'analytics' | 'edit' | 'import' | 'updates';
+export type SettingsSubTab = 'advisor' | 'analytics' | 'edit' | 'import' | 'updates';
 
 interface SettingsViewProps {
   initialSubTab?: SettingsSubTab;
@@ -125,6 +146,9 @@ interface SettingsViewProps {
   moodHistory: MoodHistoryMap;
   weightTracker: WeightTrackerState;
   updateState: AppUpdateState;
+  visibilityPrefs: AppVisibilityPrefs;
+  onToggleVisibilityPref: (key: VisibilityPrefKey) => void;
+  onApplyVisibilityPreset: (prefs: AppVisibilityPrefs) => void;
   onUpdateSettings: (patch: Partial<ReminderSettings>) => void;
   onChangeWaterGoal: (nextGoalMl: number) => void;
   onUpdateWeightGoal: (goalKg: number) => void;
@@ -144,8 +168,9 @@ interface SettingsViewProps {
 }
 
 const SUB_TABS: { id: SettingsSubTab; label: string }[] = [
+  { id: 'advisor', label: 'KI-Chat' },
   { id: 'analytics', label: 'Analyse' },
-  { id: 'edit', label: 'Bearbeiten' },
+  { id: 'edit', label: 'Anpassen' },
   { id: 'import', label: 'Import' },
   { id: 'updates', label: 'Updates' },
 ];
@@ -171,6 +196,9 @@ export default function SettingsView({
   moodHistory,
   weightTracker,
   updateState,
+  visibilityPrefs,
+  onToggleVisibilityPref,
+  onApplyVisibilityPreset,
   onUpdateSettings,
   onChangeWaterGoal,
   onUpdateWeightGoal,
@@ -188,7 +216,11 @@ export default function SettingsView({
   onOpenBackupTab,
   onResetDemo,
 }: SettingsViewProps) {
-  const [subTab, setSubTab] = useState<SettingsSubTab>(initialSubTab);
+  const [subTab, setSubTab] = useState<SettingsSubTab>(
+    initialSubTab === 'advisor' && !visibilityPrefs.showAiAdvisor
+      ? 'analytics'
+      : initialSubTab
+  );
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const [lastCheckResult, setLastCheckResult] = useState<UpdateCheckResult | null>(null);
 
@@ -272,6 +304,13 @@ export default function SettingsView({
       })),
       weeklyAdherencePercent: weeklyStats.weeklyAveragePercent,
       currentStreakDays: weeklyStats.currentStreakDays,
+      weeklyHistory: weeklyStats.days.map((d) => ({
+        dateKey: d.dateKey,
+        weekdayShort: d.weekdayShort,
+        percent: d.percentage,
+        takenCount: d.takenCount,
+        totalCount: d.totalCount,
+      })),
       waterIntakeMl: water.intakeMl,
       waterGoalMl: water.goalMl,
       routinesCompleted: routinesDone,
@@ -434,18 +473,31 @@ export default function SettingsView({
     [lastCheckResult, updateState]
   );
 
+  const visibleSubTabs = useMemo(
+    () => SUB_TABS.filter((t) => t.id !== 'advisor' || visibilityPrefs.showAiAdvisor),
+    [visibilityPrefs.showAiAdvisor]
+  );
+
+  const effectiveSubTab: SettingsSubTab =
+    subTab === 'advisor' && !visibilityPrefs.showAiAdvisor ? 'analytics' : subTab;
+
+  const visibilityCount = useMemo(
+    () => countEnabledVisibilityModules(visibilityPrefs),
+    [visibilityPrefs]
+  );
+
   return (
     <div className="space-y-4 pb-28">
       {/* Header */}
       <header className="px-1">
         <p className="text-xs text-cyan-300/90 font-medium">
-          Zentrale Steuerung &amp; Bio-Analyse
+          KI-Berater, Personalisierung &amp; Bio-Analyse
         </p>
         <h1 className="font-display text-2xl font-bold tracking-tight text-white mt-0.5 text-balance">
           Einstellungen
         </h1>
         <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-          Auswertungen, Diagramme, Bearbeitung, Google Health &amp; Xiaomi Import sowie App-Updates.
+          KI-Chat, Diagramme, sichtbare Module personalisieren, Wochentage bearbeiten &amp; Updates.
         </p>
       </header>
 
@@ -453,91 +505,109 @@ export default function SettingsView({
       <div
         role="tablist"
         aria-label="Einstellungsbereiche"
-        className="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-[#0D1424]/90 border border-white/[0.1]"
+        className={`grid ${visibleSubTabs.length === 5 ? 'grid-cols-5' : 'grid-cols-4'} gap-1 p-1 rounded-2xl bg-[#0D1424]/90 border border-white/[0.1]`}
       >
-        {SUB_TABS.map((tab, index) => {
-          const active = subTab === tab.id;
+        {visibleSubTabs.map((tab, index) => {
+          const active = effectiveSubTab === tab.id;
           const align =
-            index === 0 ? 'left' : index === SUB_TABS.length - 1 ? 'right' : 'center';
+            index === 0 ? 'left' : index === visibleSubTabs.length - 1 ? 'right' : 'center';
 
           const menuActions =
-            tab.id === 'analytics'
+            tab.id === 'advisor'
               ? [
                   {
-                    id: 'set-m-ai',
-                    label: 'KI-Berater (GPT · Claude · Gemini · Grok)',
+                    id: 'set-m-ai-chat',
+                    label: 'KI-Berater Chat öffnen',
                     icon: Bot,
                     accent: 'emerald' as const,
-                    onSelect: () => setSubTab('analytics'),
+                    onSelect: () => setSubTab('advisor'),
                   },
                   {
-                    id: 'set-m-bio',
-                    label: 'Bio-Balance & 7T-Verlauf',
-                    icon: BarChart3,
-                    accent: 'cyan' as const,
-                    onSelect: () => setSubTab('analytics'),
-                  },
-                  {
-                    id: 'set-m-rec',
-                    label: 'Persönliche Empfehlungen',
+                    id: 'set-m-ai-models',
+                    label: 'GPT · Claude · Gemini · Grok',
                     icon: Sparkles,
-                    accent: 'emerald' as const,
-                    onSelect: () => setSubTab('analytics'),
+                    accent: 'cyan' as const,
+                    onSelect: () => setSubTab('advisor'),
                   },
                 ]
-              : tab.id === 'edit'
+              : tab.id === 'analytics'
                 ? [
                     {
-                      id: 'set-m-goals',
-                      label: 'Wasser, Gewicht & Haptik',
-                      icon: SlidersHorizontal,
-                      accent: 'cyan' as const,
-                      onSelect: () => setSubTab('edit'),
+                      id: 'set-m-bio',
+                      label: 'Bio-Balance & 7T-Verlauf',
+                      icon: BarChart3,
+                      accent: 'emerald' as const,
+                      onSelect: () => setSubTab('analytics'),
                     },
                     {
-                      id: 'set-m-items',
-                      label: 'Supplements & Routinen',
-                      icon: Pencil,
-                      accent: 'emerald' as const,
-                      onSelect: () => setSubTab('edit'),
+                      id: 'set-m-rec',
+                      label: 'Persönliche Empfehlungen',
+                      icon: Sparkles,
+                      accent: 'cyan' as const,
+                      onSelect: () => setSubTab('analytics'),
                     },
                   ]
-                : tab.id === 'import'
+                : tab.id === 'edit'
                   ? [
                       {
-                        id: 'set-m-blood',
-                        label: 'Blutwerte per Foto scannen',
-                        icon: TestTube2,
+                        id: 'set-m-pers',
+                        label: 'Personalisierung (Module)',
+                        meta: `${visibilityCount.enabled}/${visibilityCount.total}`,
+                        icon: Eye,
                         accent: 'emerald' as const,
-                        onSelect: () => onOpenBloodworkScan(),
+                        onSelect: () => setSubTab('edit'),
                       },
                       {
-                        id: 'set-m-health',
-                        label: 'Google Health & Xiaomi',
-                        icon: Download,
+                        id: 'set-m-goals',
+                        label: 'Wasser, Gewicht & Haptik',
+                        icon: SlidersHorizontal,
                         accent: 'cyan' as const,
-                        onSelect: () => setSubTab('import'),
+                        onSelect: () => setSubTab('edit'),
+                      },
+                      {
+                        id: 'set-m-items',
+                        label: 'Supplements & Wochentage',
+                        icon: Pencil,
+                        accent: 'emerald' as const,
+                        onSelect: () => setSubTab('edit'),
                       },
                     ]
-                  : [
-                      {
-                        id: 'set-m-upd-check',
-                        label: 'Nach Updates suchen',
-                        icon: RefreshCw,
-                        accent: 'emerald' as const,
-                        onSelect: () => {
-                          setSubTab('updates');
-                          handleCheckForUpdates();
+                  : tab.id === 'import'
+                    ? [
+                        {
+                          id: 'set-m-blood',
+                          label: 'Blutwerte per Foto scannen',
+                          icon: TestTube2,
+                          accent: 'emerald' as const,
+                          onSelect: () => onOpenBloodworkScan(),
                         },
-                      },
-                      {
-                        id: 'set-m-upd-next',
-                        label: `Nächstes Update v${NEXT_UPCOMING_UPDATE.version}`,
-                        icon: Rocket,
-                        accent: 'cyan' as const,
-                        onSelect: () => setSubTab('updates'),
-                      },
-                    ];
+                        {
+                          id: 'set-m-health',
+                          label: 'Google Health & Xiaomi',
+                          icon: Download,
+                          accent: 'cyan' as const,
+                          onSelect: () => setSubTab('import'),
+                        },
+                      ]
+                    : [
+                        {
+                          id: 'set-m-upd-check',
+                          label: 'Nach Updates suchen',
+                          icon: RefreshCw,
+                          accent: 'emerald' as const,
+                          onSelect: () => {
+                            setSubTab('updates');
+                            handleCheckForUpdates();
+                          },
+                        },
+                        {
+                          id: 'set-m-upd-next',
+                          label: `Nächstes Update v${NEXT_UPCOMING_UPDATE.version}`,
+                          icon: Rocket,
+                          accent: 'cyan' as const,
+                          onSelect: () => setSubTab('updates'),
+                        },
+                      ];
 
           return (
             <HoverActionMenu
@@ -556,7 +626,9 @@ export default function SettingsView({
                   setSubTab(tab.id);
                   setSaveNotice(null);
                 }}
-                className={`w-full min-h-[40px] px-1.5 rounded-xl text-[11px] font-semibold transition-all whitespace-nowrap ${
+                className={`w-full min-h-[40px] px-1 rounded-xl ${
+                  visibleSubTabs.length === 5 ? 'text-[10px]' : 'text-[11px]'
+                } font-semibold transition-all whitespace-nowrap ${
                   active
                     ? 'bg-emerald-500 text-slate-950 shadow-sm'
                     : 'text-slate-300 hover:text-white'
@@ -586,12 +658,30 @@ export default function SettingsView({
       )}
 
       {/* ================================================================
+          SUB-TAB 0: DEDIZIERTES KI-BERATER CHAT-INTERFACE
+         ================================================================ */}
+      {effectiveSubTab === 'advisor' && (
+        <AiAdvisorPanel context={advisorContext} />
+      )}
+
+      {/* ================================================================
           SUB-TAB 1: AUSWERTUNGEN, DIAGRAMME & EMPFEHLUNGEN
          ================================================================ */}
-      {subTab === 'analytics' && (
+      {effectiveSubTab === 'analytics' && (
         <div className="space-y-4">
-          {/* Multi-Provider KI-Bio-Berater (Gemini, GPT, Claude, Grok) */}
-          <AiAdvisorPanel context={advisorContext} />
+          {visibilityPrefs.showAiAdvisor && (
+            <button
+              type="button"
+              onClick={() => setSubTab('advisor')}
+              className="w-full min-h-[46px] px-4 rounded-2xl bg-gradient-to-r from-emerald-500/15 via-cyan-500/12 to-indigo-500/15 hover:from-emerald-500/22 hover:to-indigo-500/22 border border-emerald-400/25 text-xs font-semibold text-emerald-100 flex items-center justify-between gap-2 transition-colors"
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Bot className="h-4 w-4 text-emerald-300 shrink-0" aria-hidden="true" />
+                <span className="truncate">KI-Berater Chat (GPT · Claude · Gemini · Grok)</span>
+              </span>
+              <span className="text-[10px] font-mono text-cyan-300 shrink-0">Öffnen →</span>
+            </button>
+          )}
 
           {/* 4-Pillar Bio-Balance Diagram */}
           <section
@@ -648,6 +738,7 @@ export default function SettingsView({
           </section>
 
           {/* 7-Day Supplement Adherence Column Chart */}
+          {visibilityPrefs.showWeeklyTrend && (
           <section
             aria-label="7-Tage Einnahme-Diagramm"
             className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 space-y-3.5"
@@ -701,8 +792,10 @@ export default function SettingsView({
               })}
             </div>
           </section>
+          )}
 
           {/* Biometrics Diagram (Google Health / Xiaomi) */}
+          {visibilityPrefs.showHealthVitals && (
           <section
             aria-label="Biometrie und Schlaf-Diagramm"
             className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 space-y-3.5"
@@ -844,8 +937,10 @@ export default function SettingsView({
               </div>
             )}
           </section>
+          )}
 
           {/* Bloodwork Lab Diagram */}
+          {visibilityPrefs.showBloodwork && (
           <section
             aria-label="Blutwerte Auswertung"
             className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 space-y-3.5"
@@ -929,8 +1024,10 @@ export default function SettingsView({
               </p>
             )}
           </section>
+          )}
 
           {/* 7-Day Fasting & Mood Diagram */}
+          {(visibilityPrefs.showFastingTracker || visibilityPrefs.showDailyMood) && (
           <section
             aria-label="Fasten und Stimmungsverlauf Diagramm"
             className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 space-y-3"
@@ -939,14 +1036,27 @@ export default function SettingsView({
               <div>
                 <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
                   <Flame className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-                  <span>7-Tage-Korrelation</span>
+                  <span>7-Tage-Verlauf</span>
                 </p>
                 <h2 className="font-display text-sm font-semibold text-white mt-0.5">
-                  Fasten &amp; Tagesbefinden
+                  {visibilityPrefs.showFastingTracker && visibilityPrefs.showDailyMood
+                    ? 'Fasten & Tagesbefinden'
+                    : visibilityPrefs.showFastingTracker
+                      ? 'Fasten-Verlauf'
+                      : 'Tagesbefinden'}
                 </h2>
               </div>
               <span className="font-mono tabular-nums text-[11px] text-amber-300">
-                {fastingMood7.totalFastingDaysLast7} Fastentage · {fastingMood7.moodCounts.gut}× Gut
+                {[
+                  visibilityPrefs.showFastingTracker
+                    ? `${fastingMood7.totalFastingDaysLast7} Fastentage`
+                    : null,
+                  visibilityPrefs.showDailyMood
+                    ? `${fastingMood7.moodCounts.gut}× Gut`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </span>
             </div>
 
@@ -1004,12 +1114,16 @@ export default function SettingsView({
                 );
               })}
             </div>
-            <p className="text-[10px] text-slate-500">
-              * Markierte Tage = erfasster Fastentag
-            </p>
+            {visibilityPrefs.showFastingTracker && (
+              <p className="text-[10px] text-slate-500">
+                * Markierte Tage = erfasster Fastentag
+              </p>
+            )}
           </section>
+          )}
 
           {/* 7-Day Weight Trend Diagram */}
+          {visibilityPrefs.showWeightControl && (
           <section
             aria-label="Gewichtsverlauf Diagramm"
             className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 space-y-3"
@@ -1070,6 +1184,7 @@ export default function SettingsView({
               })}
             </div>
           </section>
+          )}
 
           {/* Personalized Bio Recommendations */}
           <section
@@ -1129,10 +1244,150 @@ export default function SettingsView({
       )}
 
       {/* ================================================================
-          SUB-TAB 2: ALLES ÜBERSICHTLICH BEARBEITEN
+          SUB-TAB 2: PERSONALISIERUNG & ALLES BEARBEITEN
          ================================================================ */}
-      {subTab === 'edit' && (
+      {effectiveSubTab === 'edit' && (
         <div className="space-y-4">
+          {/* App Personalization — Show / Hide Values & Features */}
+          <section
+            aria-label="App-Personalisierung Werte und Funktionen"
+            className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-emerald-400/25 p-4 space-y-3.5 shadow-[0_18px_38px_-18px_rgba(0,0,0,0.75)]"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
+                  <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Personalisierung</span>
+                </div>
+                <h2 className="font-display text-sm font-semibold text-white mt-0.5">
+                  Sichtbare Werte &amp; Funktionen
+                </h2>
+                <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
+                  Blende Module ein oder aus – deine gespeicherten Daten bleiben dabei jederzeit erhalten.
+                </p>
+              </div>
+              <span className="font-mono tabular-nums text-[11px] text-emerald-300 bg-emerald-500/12 border border-emerald-400/25 px-2 py-1 rounded-xl shrink-0">
+                {visibilityCount.enabled}/{visibilityCount.total}
+              </span>
+            </div>
+
+            {/* Quick Presets */}
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onApplyVisibilityPreset({ ...DEFAULT_VISIBILITY_PREFS });
+                  showSavedFeedback('Alle 14 Kategorien eingeblendet.');
+                }}
+                className="min-h-[38px] px-2 rounded-xl bg-emerald-500/14 hover:bg-emerald-500/22 border border-emerald-400/30 text-[11px] font-semibold text-emerald-200 transition-colors whitespace-nowrap"
+              >
+                Alles anzeigen
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onApplyVisibilityPreset({ ...MINIMAL_VISIBILITY_PREFS });
+                  showSavedFeedback('Minimal-Ansicht (Fokus) aktiviert.');
+                }}
+                className="min-h-[38px] px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-[11px] font-semibold text-slate-200 transition-colors whitespace-nowrap"
+              >
+                Minimal (Fokus)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onApplyVisibilityPreset({ ...ALL_HIDDEN_VISIBILITY_PREFS });
+                  showSavedFeedback('Alle Zusatz-Kategorien ausgeblendet (nur Einnahmeplan).');
+                }}
+                className="min-h-[38px] px-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] text-[11px] font-semibold text-slate-300 transition-colors whitespace-nowrap"
+              >
+                Alle ausblenden
+              </button>
+            </div>
+
+            {/* Grouped Full-Row Toggles */}
+            {VISIBILITY_GROUPS.map((group) => {
+              const items = VISIBILITY_TOGGLE_ITEMS.filter((item) => item.group === group.id);
+              const allGroupEnabled = items.every((item) => visibilityPrefs[item.key]);
+              return (
+                <div key={group.id} className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <p className="text-[11px] font-semibold text-slate-300">
+                      {group.label}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onApplyVisibilityPreset(
+                          toggleVisibilityGroup(visibilityPrefs, group.id)
+                        )
+                      }
+                      className="min-h-[28px] px-2 rounded-lg text-[10px] font-semibold text-cyan-300 hover:bg-cyan-500/12 transition-colors whitespace-nowrap"
+                    >
+                      {allGroupEnabled ? 'Gruppe ausblenden' : 'Gruppe einblenden'}
+                    </button>
+                  </div>
+                  <div className="space-y-1.5">
+                    {items.map((item) => {
+                      const enabled = visibilityPrefs[item.key];
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          role="switch"
+                          aria-checked={enabled}
+                          aria-label={`${item.label} ${enabled ? 'ausblenden' : 'anzeigen'}`}
+                          onClick={() => onToggleVisibilityPref(item.key)}
+                          className={`w-full min-h-[56px] rounded-xl border px-3 py-2.5 flex items-center justify-between gap-3 text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                            enabled
+                              ? 'bg-[#070B14]/80 border-white/[0.1] hover:border-emerald-400/35'
+                              : 'bg-[#070B14]/40 border-white/[0.05] opacity-75 hover:opacity-100'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`text-xs font-semibold leading-snug truncate ${
+                                  enabled ? 'text-slate-100' : 'text-slate-400'
+                                }`}
+                              >
+                                {item.label}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-slate-400 leading-snug mt-0.5">
+                              {item.description}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span
+                              className={`text-[10px] font-medium ${
+                                enabled ? 'text-emerald-300' : 'text-slate-500'
+                              }`}
+                            >
+                              {enabled ? 'Ein' : 'Aus'}
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className={`relative flex items-center h-7 w-12 rounded-full p-1 transition-colors ${
+                                enabled ? 'bg-emerald-500' : 'bg-slate-700'
+                              }`}
+                            >
+                              <span
+                                className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                                  enabled ? 'translate-x-5' : 'translate-x-0'
+                                }`}
+                              />
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+
           {/* Global Goals & Preferences */}
           <section
             aria-label="Ziele und Geräteeinstellungen"
@@ -1146,6 +1401,7 @@ export default function SettingsView({
             </div>
 
             {/* Water Daily Goal Stepper */}
+            {visibilityPrefs.showWaterTracker && (
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
@@ -1184,8 +1440,10 @@ export default function SettingsView({
                 </button>
               </div>
             </div>
+            )}
 
             {/* Weight Goal & Body Height Steppers */}
+            {visibilityPrefs.showWeightControl && (
             <div className="pt-3 border-t border-white/[0.07] space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -1258,6 +1516,7 @@ export default function SettingsView({
                 </div>
               </div>
             </div>
+            )}
 
             {/* Haptics Switch */}
             <div className="pt-3 border-t border-white/[0.07] flex items-center justify-between gap-3">
@@ -1317,7 +1576,7 @@ export default function SettingsView({
                           {item.name}
                         </p>
                         <p className="text-[11px] text-slate-400 font-mono tabular-nums truncate">
-                          {item.recommendedTime} Uhr · {item.dosagePerServing}
+                          {item.recommendedTime} Uhr · {formatDaysOfWeekDE(item.daysOfWeek)} · {item.dosagePerServing}
                         </p>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
@@ -1434,6 +1693,75 @@ export default function SettingsView({
                               </select>
                             </div>
                           </div>
+
+                          {/* Weekday Schedule Picker (daysOfWeek) */}
+                          <div className="space-y-1.5 pt-0.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] text-slate-300 font-medium flex items-center gap-1">
+                                <CalendarDays className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+                                <span>Einnahme-Wochentage</span>
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateSupplement(item.id, {
+                                      daysOfWeek: [...ALL_WEEKDAYS],
+                                    })
+                                  }
+                                  className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-[10px] text-slate-300"
+                                >
+                                  Täglich
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateSupplement(item.id, {
+                                      daysOfWeek: [...WORKDAYS_ONLY],
+                                    })
+                                  }
+                                  className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-[10px] text-slate-300"
+                                >
+                                  Mo–Fr
+                                </button>
+                              </div>
+                            </div>
+
+                            <div
+                              role="group"
+                              aria-label={`Wochentage für ${item.name}`}
+                              className="grid grid-cols-7 gap-1"
+                            >
+                              {WEEKDAY_OPTIONS.map((day) => {
+                                const activeDays = normalizeDaysOfWeek(item.daysOfWeek);
+                                const isSelected = activeDays.includes(day.id);
+                                return (
+                                  <button
+                                    key={`${item.id}-day-${day.id}`}
+                                    type="button"
+                                    aria-pressed={isSelected}
+                                    aria-label={`${day.label} für ${item.name}`}
+                                    onClick={() =>
+                                      onUpdateSupplement(item.id, {
+                                        daysOfWeek: toggleWeekdayInSchedule(
+                                          item.daysOfWeek,
+                                          day.id
+                                        ),
+                                      })
+                                    }
+                                    className={`min-h-[34px] rounded-lg text-[10px] font-semibold transition-colors ${
+                                      isSelected
+                                        ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                                        : 'bg-slate-950 border border-white/[0.1] text-slate-400 hover:text-white'
+                                    }`}
+                                  >
+                                    {day.short}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
                           <button
                             type="button"
                             onClick={() => {
@@ -1455,6 +1783,7 @@ export default function SettingsView({
           </section>
 
           {/* Edit Morning Routines */}
+          {visibilityPrefs.showMorningRoutines && (
           <section
             aria-label="Morgenroutinen bearbeiten"
             className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 space-y-3"
@@ -1562,8 +1891,10 @@ export default function SettingsView({
               })}
             </div>
           </section>
+          )}
 
           {/* Edit Sport Sessions */}
+          {visibilityPrefs.showSportPlanner && (
           <section
             aria-label="Sporteinheiten bearbeiten"
             className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 space-y-3"
@@ -1733,6 +2064,7 @@ export default function SettingsView({
               })}
             </div>
           </section>
+          )}
 
           {/* Safe Demo Reset */}
           <section
@@ -1793,9 +2125,31 @@ export default function SettingsView({
       {/* ================================================================
           SUB-TAB 3: GOOGLE HEALTH & XIAOMI IMPORT + CLOUD BACKUP LINK
          ================================================================ */}
-      {subTab === 'import' && (
+      {effectiveSubTab === 'import' && (
         <div className="space-y-4">
+          {!visibilityPrefs.showBloodwork && !visibilityPrefs.showHealthVitals && (
+            <section
+              aria-label="Import-Kategorien ausgeblendet"
+              className="rounded-[24px] bg-[#0D1424]/75 border border-white/[0.1] p-5 text-center space-y-3"
+            >
+              <p className="text-sm font-semibold text-white">
+                Blutwerte &amp; Vitalwerte sind aktuell ausgeblendet
+              </p>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Aktiviere „Vitalwerte“ oder „Blutwerte &amp; Foto-Scan“ unter Anpassen, um wieder Daten zu importieren.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSubTab('edit')}
+                className="min-h-[42px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors"
+              >
+                Personalisierung öffnen
+              </button>
+            </section>
+          )}
+
           {/* BLOODWORK PHOTO IMPORT CARD */}
+          {visibilityPrefs.showBloodwork && (
           <section
             aria-label="Blutwerte per Foto importieren"
             className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 space-y-3.5"
@@ -1845,7 +2199,9 @@ export default function SettingsView({
               </div>
             )}
           </section>
+          )}
 
+          {visibilityPrefs.showHealthVitals && (
           <section
             aria-label="Google Health und Xiaomi Import"
             className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 space-y-4"
@@ -2030,6 +2386,7 @@ export default function SettingsView({
               </div>
             )}
           </section>
+          )}
 
           {/* Shortcut to Google Drive Backup */}
           <section

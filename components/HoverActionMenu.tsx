@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronRight } from 'lucide-react';
+
+export const HoverMenuEnabledContext = createContext<boolean>(true);
 
 export interface HoverMenuAction {
   id: string;
@@ -19,6 +21,7 @@ interface HoverActionMenuProps {
   actions: HoverMenuAction[];
   position?: 'above' | 'below';
   align?: 'left' | 'center' | 'right';
+  disabled?: boolean;
   className?: string;
   children: React.ReactNode;
 }
@@ -29,9 +32,12 @@ export default function HoverActionMenu({
   actions,
   position = 'below',
   align = 'center',
+  disabled = false,
   className = '',
   children,
 }: HoverActionMenuProps) {
+  const globalEnabled = useContext(HoverMenuEnabledContext);
+  const isEnabled = globalEnabled && !disabled;
   const [open, setOpen] = useState(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -47,6 +53,7 @@ export default function HoverActionMenu({
   }, []);
 
   const handleMouseEnter = () => {
+    if (!isEnabled) return;
     clearTimer();
     setOpen(true);
   };
@@ -79,12 +86,16 @@ export default function HoverActionMenu({
       className={`relative ${className}`}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
+      onClick={() => {
+        clearTimer();
+        setOpen(false);
+      }}
       onKeyDown={handleKeyDown}
     >
       {children}
 
       <AnimatePresence>
-        {open && actions.length > 0 && (
+        {isEnabled && open && actions.length > 0 && (
           <motion.div
             role="menu"
             aria-label={menuLabel}

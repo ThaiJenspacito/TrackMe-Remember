@@ -13,7 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { SupplementItem } from '@/types/supplement';
-import { SLOT_BY_ID } from '@/lib/supplement-engine';
+import { SLOT_BY_ID, formatDaysOfWeekDE } from '@/lib/supplement-engine';
 
 interface SupplementCard3DProps {
   item: SupplementItem;
@@ -147,6 +147,12 @@ export default function SupplementCard3D({
                   </span>
                   <span className="font-mono tabular-nums text-cyan-300/95 whitespace-nowrap">
                     {item.recommendedTime} Uhr
+                  </span>
+                  <span aria-hidden="true" className="text-slate-600">
+                    ·
+                  </span>
+                  <span className="font-mono text-emerald-300/90 whitespace-nowrap">
+                    {formatDaysOfWeekDE(item.daysOfWeek)}
                   </span>
                 </p>
                 <p className="mt-0.5 text-xs text-slate-300/90 font-mono tabular-nums">

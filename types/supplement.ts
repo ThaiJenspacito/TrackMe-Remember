@@ -15,6 +15,10 @@ export type DosageForm =
 
 export type AccentTone = 'emerald' | 'cyan' | 'amber';
 
+export type WeekdayIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6; // 0 = So, 1 = Mo, ..., 6 = Sa
+
+export type SupplementViewMode = 'cards' | 'list';
+
 export interface ActiveIngredient {
   name: string;
   amount: string;
@@ -43,6 +47,7 @@ export interface SupplementItem {
   additives: string[];
   timeSlot: TimeSlotId;
   recommendedTime: string; // HH:MM
+  daysOfWeek?: WeekdayIndex[]; // Wenn leer/undefiniert = täglich (alle 7 Tage)
   whyThisTime: string;
   conflictResolution?: ConflictResolution | null;
   synergies: SynergyMatch[];

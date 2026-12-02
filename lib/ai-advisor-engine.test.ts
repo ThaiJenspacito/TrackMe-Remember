@@ -4,6 +4,7 @@ import {
   AI_PROVIDER_CATALOG,
   buildBioAdvisorContextText,
   buildDefaultQuickQuestions,
+  isPlaceholderSecret,
   isValidAiProvider,
   parseStructuredAiAnalysis,
   sanitizeChatHistory,
@@ -28,6 +29,22 @@ const SAMPLE_CONTEXT: BioAdvisorContext = {
   ],
   weeklyAdherencePercent: 84,
   currentStreakDays: 5,
+  weeklyHistory: [
+    {
+      dateKey: '2026-11-29',
+      weekdayShort: 'So',
+      percent: 100,
+      takenCount: 3,
+      totalCount: 3,
+    },
+    {
+      dateKey: '2026-11-30',
+      weekdayShort: 'Mo',
+      percent: 67,
+      takenCount: 2,
+      totalCount: 3,
+    },
+  ],
   waterIntakeMl: 1250,
   waterGoalMl: 2500,
   routinesCompleted: 2,
@@ -75,9 +92,19 @@ test('AI_PROVIDER_CATALOG registers gemini, gpt, claude, and grok', () => {
   assert.equal(isValidAiProvider('unknown'), false);
 });
 
-test('buildBioAdvisorContextText serializes supplements, weight, fasting, and bloodwork', () => {
+test('isPlaceholderSecret flags placeholder strings and accepts real key shapes', () => {
+  assert.equal(isPlaceholderSecret(undefined), true);
+  assert.equal(isPlaceholderSecret(''), true);
+  assert.equal(isPlaceholderSecret('DEIN_OPENAI_API_KEY'), true);
+  assert.equal(isPlaceholderSecret('YOUR_ANTHROPIC_API_KEY'), true);
+  assert.equal(isPlaceholderSecret('PLACEHOLDER_KEY'), true);
+  assert.equal(isPlaceholderSecret('sk-live-real-token-987654321'), false);
+});
+
+test('buildBioAdvisorContextText serializes supplements, 7-day history, weight, fasting, and bloodwork', () => {
   const text = buildBioAdvisorContextText(SAMPLE_CONTEXT);
   assert.ok(text.includes('Eisenbisglycinat + Vitamin C'));
+  assert.ok(text.includes('Supplement-History (7 Tage)'));
   assert.ok(text.includes('76.4 kg'));
   assert.ok(text.includes('18:6'));
   assert.ok(text.includes('Vitamin D (25-OH): 24.5 ng/ml'));

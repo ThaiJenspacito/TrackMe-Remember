@@ -4,6 +4,7 @@ import {
   AI_PROVIDER_CATALOG,
   buildBioAdvisorContextText,
   getProviderDescriptor,
+  isPlaceholderSecret,
   isValidAiProvider,
   parseStructuredAiAnalysis,
   sanitizeChatHistory,
@@ -66,9 +67,10 @@ Regeln:
 - Keine Heilversprechen, keine Diagnosen, keine übertriebene Sprache.`;
 
 const SYSTEM_PROMPT_FOLLOWUP = `Du bist ein sachlicher, ruhiger Bio-Health- und Chronobiologie-Berater für eine deutsche Supplement-App.
-Du beantwortest Rückfragen des Nutzers zur Optimierung seines Plans auf Basis seiner aktuellen Daten (Supplements, Gewicht, Wasser, Sport, Fasten, Tagesbefinden, Vitalwerte, Blutwerte).
+Du beantwortest Rückfragen des Nutzers zur Optimierung seines Plans auf Basis seiner aktuellen Daten (Supplements, 7-Tage-History, Gewicht, Wasser, Sport, Fasten, Tagesbefinden, Vitalwerte, Blutwerte).
 Regeln:
-- Antworte ausschließlich auf Deutsch, klar strukturiert und praxisnah (max. 160 Wörter).
+- Antworte ausschließlich auf Deutsch, klar strukturiert und praxisnah (max. 140 Wörter).
+- Verzichte auf Markdown-Sternchen (** oder __); nutze saubere kurze Absätze und einfache Spiegelstriche (-).
 - Nenne konkrete Uhrzeiten, Abstände oder realistische Alltagsschritte passend zu den Nutzerdaten.
 - Stelle bei Bedarf am Ende eine kurze hilfreiche Rückfrage zur weiteren Feinjustierung.
 - Keine ärztlichen Diagnosen oder Heilversprechen.`;
@@ -81,7 +83,8 @@ function readProviderApiKey(provider: AiProviderId): string | null {
     grok: process.env.XAI_API_KEY,
   };
   const raw = keyMap[provider]?.trim();
-  return raw && raw.length > 0 ? raw : null;
+  if (!raw || isPlaceholderSecret(raw)) return null;
+  return raw;
 }
 
 function isTransientStatus(status: number, message: string): boolean {

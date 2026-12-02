@@ -10,7 +10,87 @@ import type {
   TakenTodayMap,
   TimeSlotDefinition,
   TimeSlotId,
+  WeekdayIndex,
 } from '../types/supplement';
+
+export const WEEKDAY_OPTIONS: ReadonlyArray<{ id: WeekdayIndex; short: string; label: string }> = [
+  { id: 1, short: 'Mo', label: 'Montag' },
+  { id: 2, short: 'Di', label: 'Dienstag' },
+  { id: 3, short: 'Mi', label: 'Mittwoch' },
+  { id: 4, short: 'Do', label: 'Donnerstag' },
+  { id: 5, short: 'Fr', label: 'Freitag' },
+  { id: 6, short: 'Sa', label: 'Samstag' },
+  { id: 0, short: 'So', label: 'Sonntag' },
+];
+
+export const ALL_WEEKDAYS: WeekdayIndex[] = [1, 2, 3, 4, 5, 6, 0];
+export const WORKDAYS_ONLY: WeekdayIndex[] = [1, 2, 3, 4, 5];
+
+export function normalizeDaysOfWeek(raw?: unknown): WeekdayIndex[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return [...ALL_WEEKDAYS];
+  }
+  const set = new Set<WeekdayIndex>();
+  for (const val of raw) {
+    const n = Number(val);
+    if (Number.isInteger(n) && n >= 0 && n <= 6) {
+      set.add(n as WeekdayIndex);
+    }
+  }
+  if (set.size === 0) return [...ALL_WEEKDAYS];
+  // Keep Monday-first display order
+  return ALL_WEEKDAYS.filter((day) => set.has(day));
+}
+
+export function toggleWeekdayInSchedule(
+  current: WeekdayIndex[] | undefined,
+  day: WeekdayIndex
+): WeekdayIndex[] {
+  const normalized = normalizeDaysOfWeek(current);
+  if (normalized.includes(day)) {
+    // Keep at least one weekday selected so a supplement is never silently orphaned
+    if (normalized.length <= 1) return normalized;
+    return normalized.filter((d) => d !== day);
+  }
+  return ALL_WEEKDAYS.filter((d) => d === day || normalized.includes(d));
+}
+
+export function isSupplementScheduledForDate(
+  item: Pick<SupplementItem, 'daysOfWeek'>,
+  date: Date = new Date()
+): boolean {
+  const days = normalizeDaysOfWeek(item.daysOfWeek);
+  const weekday = date.getDay() as WeekdayIndex;
+  return days.includes(weekday);
+}
+
+export function filterSupplementsForDate(
+  items: SupplementItem[],
+  date: Date = new Date()
+): { scheduledToday: SupplementItem[]; pausedToday: SupplementItem[] } {
+  const scheduledToday: SupplementItem[] = [];
+  const pausedToday: SupplementItem[] = [];
+  for (const item of items) {
+    if (isSupplementScheduledForDate(item, date)) {
+      scheduledToday.push(item);
+    } else {
+      pausedToday.push(item);
+    }
+  }
+  return { scheduledToday, pausedToday };
+}
+
+export function formatDaysOfWeekDE(days?: WeekdayIndex[]): string {
+  const normalized = normalizeDaysOfWeek(days);
+  if (normalized.length === 7) return 'Täglich';
+  const key = normalized.join(',');
+  if (key === '1,2,3,4,5') return 'Mo–Fr';
+  if (key === '6,0') return 'Sa, So';
+  return normalized
+    .map((d) => WEEKDAY_OPTIONS.find((opt) => opt.id === d)?.short ?? '')
+    .filter(Boolean)
+    .join(', ');
+}
 
 export const TIME_SLOTS: TimeSlotDefinition[] = [
   {
@@ -100,6 +180,7 @@ export const INITIAL_DEMO_SUPPLEMENTS: SupplementItem[] = [
     additives: ['Hydroxypropylmethylcellulose (pflanzliche Kapselhülle)'],
     timeSlot: 'morning_fasted',
     recommendedTime: '07:00',
+    daysOfWeek: [1, 2, 3, 4, 5, 6, 0],
     whyThisTime:
       'Morgens nüchtern ist der Hepcidin-Spiegel am niedrigsten, wodurch Eisen maximal resorbiert wird. Das enthaltene Vitamin C reduziert dreiwertiges Eisen und steigert die Bioverfügbarkeit spürbar. Mindestens 45 Minuten Abstand zu Kaffee einhalten.',
     conflictResolution: null,
@@ -127,6 +208,7 @@ export const INITIAL_DEMO_SUPPLEMENTS: SupplementItem[] = [
     additives: ['MCT-Öl aus Kokosnuss (Trägeröl)'],
     timeSlot: 'breakfast',
     recommendedTime: '08:15',
+    daysOfWeek: [1, 2, 3, 4, 5, 6, 0],
     whyThisTime:
       'Vitamin D3 und K2 sind fettlöslich und benötigen Nahrungsfette sowie das MCT-Trägeröl für eine optimale Aufnahme. Die morgendliche Einnahme unterstützt zudem den zirkadianen Cortisol-Melatonin-Rhythmus und vermeidet abendliche Wachheit.',
     conflictResolution: null,
@@ -154,6 +236,7 @@ export const INITIAL_DEMO_SUPPLEMENTS: SupplementItem[] = [
     additives: ['Pflanzliche Cellulosekapsel (vegan)', 'Ohne Magnesiumstearat'],
     timeSlot: 'before_sleep',
     recommendedTime: '21:30',
+    daysOfWeek: [1, 2, 3, 4, 5, 6, 0],
     whyThisTime:
       'Die chelatierte Glycin-Verbindung beruhigt das zentrale Nervensystem, fördert die GABA-Aktivität und vertieft die nächtliche Regenerationsphase. Gleichzeitig entsteht ein optimaler 14-Stunden-Abstand zur morgendlichen Eisen-Einnahme.',
     conflictResolution: {

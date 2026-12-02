@@ -1,4 +1,9 @@
-import type { ReminderSettings, SupplementItem, TakenTodayMap } from '@/types/supplement';
+import type {
+  ReminderSettings,
+  SupplementItem,
+  SupplementViewMode,
+  TakenTodayMap,
+} from '@/types/supplement';
 import type { IntakeHistoryMap } from './supplement-engine';
 import type {
   MorningRoutineItem,
@@ -10,6 +15,10 @@ import type { SportCompletedMap, SportSessionItem } from './sport-engine';
 import type { BloodworkReport } from './bloodwork-engine';
 import type { FastingDaysMap, MoodHistoryMap } from './fasting-mood-engine';
 import type { WeightTrackerState } from './weight-engine';
+import {
+  normalizeVisibilityPrefs,
+  type AppVisibilityPrefs,
+} from './personalization-engine';
 
 export const BACKUP_SCHEMA_VERSION = 1;
 export const BACKUP_APP_ID = 'supplement-reminder';
@@ -33,6 +42,8 @@ export interface SupplementBackupPayload {
   fastingDays?: FastingDaysMap;
   moodHistory?: MoodHistoryMap;
   weightTracker?: WeightTrackerState;
+  visibilityPrefs?: AppVisibilityPrefs;
+  supplementViewMode?: SupplementViewMode;
 }
 
 export interface BackupSummary {
@@ -62,6 +73,8 @@ export function createBackupPayload(params: {
   fastingDays?: FastingDaysMap;
   moodHistory?: MoodHistoryMap;
   weightTracker?: WeightTrackerState;
+  visibilityPrefs?: AppVisibilityPrefs;
+  supplementViewMode?: SupplementViewMode;
   now?: Date;
 }): SupplementBackupPayload {
   return {
@@ -83,6 +96,8 @@ export function createBackupPayload(params: {
     fastingDays: params.fastingDays,
     moodHistory: params.moodHistory,
     weightTracker: params.weightTracker,
+    visibilityPrefs: params.visibilityPrefs,
+    supplementViewMode: params.supplementViewMode,
   };
 }
 
@@ -239,6 +254,15 @@ export function parseAndValidateBackupPayload(raw: unknown): BackupParseResult {
         candidate.weightTracker.entries &&
         typeof candidate.weightTracker.entries === 'object'
           ? candidate.weightTracker
+          : undefined,
+      visibilityPrefs:
+        candidate.visibilityPrefs && typeof candidate.visibilityPrefs === 'object'
+          ? normalizeVisibilityPrefs(candidate.visibilityPrefs)
+          : undefined,
+      supplementViewMode:
+        candidate.supplementViewMode === 'list' ||
+        candidate.supplementViewMode === 'cards'
+          ? candidate.supplementViewMode
           : undefined,
     },
   };
