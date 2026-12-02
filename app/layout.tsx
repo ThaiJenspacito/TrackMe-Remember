@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { DM_Sans, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
+import PwaServiceWorkerRegistrar from '@/components/PwaServiceWorkerRegistrar';
 import './globals.css';
 
 const plusJakartaSans = Plus_Jakarta_Sans({
@@ -74,6 +75,7 @@ export default function RootLayout({
         suppressHydrationWarning
         className="font-sans bg-[#04070E] text-slate-50 antialiased selection:bg-emerald-500/30 selection:text-emerald-100 overflow-x-hidden"
       >
+        <PwaServiceWorkerRegistrar />
         {children}
       </body>
     </html>
