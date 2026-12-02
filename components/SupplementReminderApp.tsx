@@ -17,6 +17,7 @@ import {
   Cloud,
   Droplets,
   Dumbbell,
+  Feather,
   Flame,
   Home,
   LayoutGrid,
@@ -31,6 +32,8 @@ import {
   Smile,
   Sunrise,
   TestTube2,
+  Undo2,
+  Zap,
 } from 'lucide-react';
 import type {
   AppTab,
@@ -67,7 +70,12 @@ import {
   createBackupPayload,
   type SupplementBackupPayload,
 } from '@/lib/backup-engine';
-import type { HealthVitalsSnapshot } from '@/lib/health-import-engine';
+import {
+  classifyBloodPressure,
+  classifyHeartRate,
+  deriveChronobiologyHint,
+  type HealthVitalsSnapshot,
+} from '@/lib/health-import-engine';
 import type { BloodworkReport } from '@/lib/bloodwork-engine';
 import {
   MOOD_LABELS,
@@ -113,6 +121,7 @@ import {
   normalizeVisibilityPrefs,
   resolveActiveOverviewTab,
   type AppVisibilityPrefs,
+  type OverviewTabId,
   type VisibilityPrefKey,
 } from '@/lib/personalization-engine';
 import PhoneViewportShell from './PhoneViewportShell';
@@ -154,8 +163,21 @@ import PhoneIconBadgeModal from './PhoneIconBadgeModal';
 import DualPhotoUploadModal from './DualPhotoUploadModal';
 import PushBannerOverlay from './PushBannerOverlay';
 import EmailPreviewModal from './EmailPreviewModal';
+import PsychoanalysisVoiceView from './PsychoanalysisVoiceView';
+import QuickHealthLogSheet from './QuickHealthLogSheet';
+import {
+  createInitialPsychoanalysisSession,
+  formatSessionTimer,
+  type PsychoanalysisSessionRecord,
+} from '@/lib/psychoanalysis-engine';
+import {
+  classifySymptomIntensity,
+  resolveBackdateTimestamp,
+  type BackdatePresetId,
+  type SymptomLogEntry,
+} from '@/lib/quick-health-log-engine';
 
-type TodayOverviewTab = 'plan' | 'body' | 'routines' | 'vitals';
+type TodayOverviewTab = OverviewTabId;
 
 const STORAGE_KEYS = {
   supplements: 'supplement-reminder:v1:supplements',
@@ -177,6 +199,8 @@ const STORAGE_KEYS = {
   visibilityPrefs: 'supplement-reminder:v1:visibility-prefs',
   supplementViewMode: 'supplement-reminder:v1:supp-view-mode',
   savedFitband: 'supplement-reminder:v1:saved-fitband',
+  psychoSession: 'supplement-reminder:v1:psycho-session',
+  symptomLogs: 'supplement-reminder:v1:symptom-logs',
 };
 
 export default function SupplementReminderApp() {
@@ -233,6 +257,14 @@ export default function SupplementReminderApp() {
   const [pushBannerVisible, setPushBannerVisible] = useState(false);
   const [pushTarget, setPushTarget] = useState<SupplementItem | null>(null);
   const [reminderFeedback, setReminderFeedback] = useState<string | null>(null);
+  const [psychoSession, setPsychoSession] = useState<PsychoanalysisSessionRecord>(() =>
+    createInitialPsychoanalysisSession()
+  );
+  const [psychoElapsedSec, setPsychoElapsedSec] = useState(0);
+  const [symptomLogs, setSymptomLogs] = useState<SymptomLogEntry[]>([]);
+  const [quickLogOpen, setQuickLogOpen] = useState(false);
+  const [undoToast, setUndoToast] = useState<{ message: string; onUndo: () => void } | null>(null);
+  const undoTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const todayKey = useMemo(() => getTodayDateKey(), []);
 
@@ -395,6 +427,22 @@ export default function SupplementReminderApp() {
         if (savedViewMode === 'cards' || savedViewMode === 'list') {
           setSupplementViewMode(savedViewMode);
         }
+
+        const savedPsychoRaw = window.localStorage.getItem(STORAGE_KEYS.psychoSession);
+        if (savedPsychoRaw) {
+          const parsedPsycho = JSON.parse(savedPsychoRaw) as PsychoanalysisSessionRecord;
+          if (parsedPsycho && typeof parsedPsycho.id === 'string' && Array.isArray(parsedPsycho.entries)) {
+            setPsychoSession(parsedPsycho);
+          }
+        }
+
+        const savedSymptomsRaw = window.localStorage.getItem(STORAGE_KEYS.symptomLogs);
+        if (savedSymptomsRaw) {
+          const parsedSymptoms = JSON.parse(savedSymptomsRaw) as SymptomLogEntry[];
+          if (Array.isArray(parsedSymptoms)) {
+            setSymptomLogs(parsedSymptoms);
+          }
+        }
       } catch {
         // Ignore malformed storage and keep clean demo defaults
       } finally {
@@ -522,6 +570,8 @@ export default function SupplementReminderApp() {
       if (savedFitband) {
         window.localStorage.setItem(STORAGE_KEYS.savedFitband, JSON.stringify(savedFitband));
       }
+      window.localStorage.setItem(STORAGE_KEYS.psychoSession, JSON.stringify(psychoSession));
+      window.localStorage.setItem(STORAGE_KEYS.symptomLogs, JSON.stringify(symptomLogs));
     } catch {
       // Ignore storage quota issues
     }
@@ -533,10 +583,22 @@ export default function SupplementReminderApp() {
     visibilityPrefs,
     supplementViewMode,
     savedFitband,
+    psychoSession,
+    symptomLogs,
     hydrated,
   ]);
 
-  // Hydrate last paired Fitband summary and clean up BLE session on unmount
+  // Active psychoanalytic session timer (ticks only while entries exist and session is open)
+  const isPsychoSessionRunning = psychoSession.entries.length > 0 && !psychoSession.closedAt;
+  useEffect(() => {
+    if (!isPsychoSessionRunning) return;
+    const intervalId = setInterval(() => {
+      setPsychoElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(intervalId);
+  }, [isPsychoSessionRunning]);
+
+  // Hydrate last paired Fitband summary and clean up BLE session + undo timer on unmount
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
@@ -555,6 +617,9 @@ export default function SupplementReminderApp() {
     });
     return () => {
       active = false;
+      if (undoTimeoutRef.current) {
+        clearTimeout(undoTimeoutRef.current);
+      }
       void fitbandSessionRef.current?.disconnect();
       fitbandSessionRef.current = null;
     };
@@ -1121,6 +1186,109 @@ export default function SupplementReminderApp() {
     triggerHapticFeedback('supplement_taken', { enabled: settings.hapticsEnabled });
   };
 
+  const showUndoToast = (message: string, onUndo: () => void) => {
+    if (undoTimeoutRef.current) {
+      clearTimeout(undoTimeoutRef.current);
+    }
+    setUndoToast({ message, onUndo });
+    undoTimeoutRef.current = setTimeout(() => {
+      setUndoToast(null);
+      undoTimeoutRef.current = null;
+    }, 5200);
+  };
+
+  const handleQuickLogSymptom = (entry: SymptomLogEntry) => {
+    const previous = symptomLogs;
+    setSymptomLogs((prev) => [entry, ...prev].slice(0, 40));
+    triggerHapticFeedback('supplement_taken', { enabled: settings.hapticsEnabled });
+    showUndoToast(`Befinden ${entry.intensity}/10 gespeichert (${entry.backdateLabel})`, () => {
+      setSymptomLogs(previous);
+      setUndoToast(null);
+    });
+  };
+
+  const handleQuickLogBloodPressure = (params: {
+    systolic: number;
+    diastolic: number;
+    pulseBpm: number;
+    backdatePreset: BackdatePresetId;
+  }) => {
+    const previous = healthVitals;
+    const resolved = resolveBackdateTimestamp(params.backdatePreset);
+    const existingSleep = healthVitals?.sleep ?? {
+      totalMinutes: 450,
+      deepMinutes: 95,
+      remMinutes: 105,
+      qualityLabel: 'Sehr erholsam',
+    };
+    const existingSpo2 = healthVitals?.bloodOxygen ?? {
+      spo2Percent: 98,
+      statusLabel: 'Optimal',
+    };
+    const nextSnapshot: HealthVitalsSnapshot = {
+      source: healthVitals?.source ?? 'google_health',
+      sourceLabel: `Schnellerfassung (${resolved.displayLabel})`,
+      importedAt: resolved.iso,
+      bloodPressure: {
+        systolic: params.systolic,
+        diastolic: params.diastolic,
+        statusLabel: classifyBloodPressure(params.systolic, params.diastolic),
+      },
+      sleep: existingSleep,
+      bloodOxygen: existingSpo2,
+      heartRate: {
+        restingBpm: params.pulseBpm,
+        avgBpm: Math.max(params.pulseBpm + 6, params.pulseBpm),
+        statusLabel: classifyHeartRate(params.pulseBpm),
+      },
+      chronobiologyHint: deriveChronobiologyHint({
+        systolic: params.systolic,
+        diastolic: params.diastolic,
+        sleepMinutes: existingSleep.totalMinutes,
+        spo2Percent: existingSpo2.spo2Percent,
+        restingBpm: params.pulseBpm,
+      }),
+    };
+    setHealthVitals(nextSnapshot);
+    triggerHapticFeedback('supplement_taken', { enabled: settings.hapticsEnabled });
+    showUndoToast(
+      `Blutdruck ${params.systolic}/${params.diastolic} mmHg · Puls ${params.pulseBpm} gespeichert`,
+      () => {
+        setHealthVitals(previous);
+        setUndoToast(null);
+      }
+    );
+  };
+
+  const handleQuickLogWater = (amountMl: number) => {
+    const previous = water;
+    setWater((prev) => addWaterIntake(prev, amountMl, 'Schnellerfassung'));
+    triggerHapticFeedback('supplement_taken', { enabled: settings.hapticsEnabled });
+    showUndoToast(`+${amountMl} ml Wasser eingetragen`, () => {
+      setWater(previous);
+      setUndoToast(null);
+    });
+  };
+
+  const handleQuickLogWeight = (weightKg: number) => {
+    const previous = weightTracker;
+    setWeightTracker((prev) => recordWeightForDay(prev, todayKey, weightKg));
+    triggerHapticFeedback('supplement_taken', { enabled: settings.hapticsEnabled });
+    showUndoToast(`Gewicht ${formatWeightKgDE(weightKg)} kg gespeichert`, () => {
+      setWeightTracker(previous);
+      setUndoToast(null);
+    });
+  };
+
+  const handleStartNewPsychoSession = () => {
+    setPsychoSession(createInitialPsychoanalysisSession());
+    setPsychoElapsedSec(0);
+  };
+
+  const handleMinimizePsychoSession = () => {
+    setTodayTab('plan');
+  };
+
   return (
     <HoverMenuEnabledContext.Provider value={visibilityPrefs.showHoverMenus}>
     <PhoneViewportShell
@@ -1206,6 +1374,18 @@ export default function SupplementReminderApp() {
             onDisconnect={handleDisconnectFitband}
             onSyncToVitals={handleSyncFitbandToVitals}
             onOpenFileImport={() => setHealthImportModalOpen(true)}
+          />
+          <QuickHealthLogSheet
+            open={quickLogOpen}
+            onClose={() => setQuickLogOpen(false)}
+            defaultWeightKg={weightStats.latestWeightKg ?? 75.0}
+            defaultSystolic={healthVitals?.bloodPressure.systolic ?? 120}
+            defaultDiastolic={healthVitals?.bloodPressure.diastolic ?? 78}
+            defaultPulseBpm={liveFitbandReading?.bpm ?? healthVitals?.heartRate.restingBpm ?? 64}
+            onSaveSymptom={handleQuickLogSymptom}
+            onSaveBloodPressure={handleQuickLogBloodPressure}
+            onSaveWater={handleQuickLogWater}
+            onSaveWeight={handleQuickLogWeight}
           />
         </>
       }
@@ -1382,8 +1562,8 @@ export default function SupplementReminderApp() {
                 </div>
               </header>
 
-              {/* Compact Daily Bio Progress Summary */}
-              {visibilityPrefs.showBioRing && (
+              {/* Compact Daily Bio Progress Summary (hidden in Reflexion for a serene voice stage) */}
+              {visibilityPrefs.showBioRing && effectiveTodayTab !== 'reflection' && (
                 <BioProgressRing3D
                   takenCount={progress.takenCount}
                   totalCount={progress.totalCount}
@@ -1400,6 +1580,7 @@ export default function SupplementReminderApp() {
 
               {/* Compact Live Status Strip (Gewicht · Wasser · Fasten/Mood) with Hover Menus */}
               {visibilityPrefs.showQuickStatusStrip &&
+                effectiveTodayTab !== 'reflection' &&
                 (visibilityPrefs.showWeightControl ||
                   visibilityPrefs.showWaterTracker ||
                   visibilityPrefs.showFastingTracker ||
@@ -1663,17 +1844,46 @@ export default function SupplementReminderApp() {
               </div>
               )}
 
+              {/* Zero-Typing 1-Tap Quick-Log Trigger (Mobile-Health-UX) */}
+              {effectiveTodayTab !== 'reflection' && (
+                <button
+                  type="button"
+                  onClick={() => setQuickLogOpen(true)}
+                  aria-label="Schnellerfassung für Symptom, Blutdruck, Wasser oder Gewicht öffnen"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl bg-[#0D1424]/75 hover:bg-[#111B30] border border-emerald-400/20 hover:border-emerald-400/35 flex items-center justify-between gap-2 text-left transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="h-7 w-7 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 flex items-center justify-center shrink-0">
+                      <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-xs font-semibold text-slate-100 truncate">
+                        Schnellerfassung
+                      </span>
+                      <span className="block text-[10.5px] text-slate-400 truncate">
+                        Symptom · Blutdruck · Wasser · Gewicht
+                      </span>
+                    </span>
+                  </span>
+                  <span className="text-[11px] font-semibold text-emerald-300 bg-emerald-500/12 border border-emerald-400/25 px-2.5 py-1 rounded-xl shrink-0 whitespace-nowrap">
+                    + Log
+                  </span>
+                </button>
+              )}
+
               {/* Overview Segmented Tab Bar with Hover Menus behind every point */}
               {visibleOverviewTabs.length > 1 && (
               <div
                 role="tablist"
                 aria-label="Hauptübersicht Bereiche"
                 className={`grid ${
-                  visibleOverviewTabs.length === 4
-                    ? 'grid-cols-4'
-                    : visibleOverviewTabs.length === 3
-                      ? 'grid-cols-3'
-                      : 'grid-cols-2'
+                  visibleOverviewTabs.length === 5
+                    ? 'grid-cols-5'
+                    : visibleOverviewTabs.length === 4
+                      ? 'grid-cols-4'
+                      : visibleOverviewTabs.length === 3
+                        ? 'grid-cols-3'
+                        : 'grid-cols-2'
                 } gap-1 p-1 rounded-2xl bg-[#0D1424]/92 border border-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]`}
               >
                 <HoverActionMenu
@@ -1724,7 +1934,11 @@ export default function SupplementReminderApp() {
                     role="tab"
                     aria-selected={effectiveTodayTab === 'plan'}
                     onClick={() => setTodayTab('plan')}
-                    className={`w-full min-h-[42px] px-1.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 transition-all whitespace-nowrap ${
+                    className={`w-full min-h-[44px] ${
+                      visibleOverviewTabs.length === 5
+                        ? 'px-1 py-1.5 flex-col gap-0.5 text-[10px]'
+                        : 'px-1.5 flex-row gap-1 text-[11px]'
+                    } rounded-xl font-semibold flex items-center justify-center transition-all whitespace-nowrap ${
                       effectiveTodayTab === 'plan'
                         ? 'bg-emerald-500 text-slate-950 shadow-sm'
                         : 'text-slate-300 hover:text-white'
@@ -1775,7 +1989,11 @@ export default function SupplementReminderApp() {
                     role="tab"
                     aria-selected={effectiveTodayTab === 'body'}
                     onClick={() => setTodayTab('body')}
-                    className={`w-full min-h-[42px] px-1.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 transition-all whitespace-nowrap ${
+                    className={`w-full min-h-[44px] ${
+                      visibleOverviewTabs.length === 5
+                        ? 'px-1 py-1.5 flex-col gap-0.5 text-[10px]'
+                        : 'px-1.5 flex-row gap-1 text-[11px]'
+                    } rounded-xl font-semibold flex items-center justify-center transition-all whitespace-nowrap ${
                       effectiveTodayTab === 'body'
                         ? 'bg-emerald-500 text-slate-950 shadow-sm'
                         : 'text-slate-300 hover:text-white'
@@ -1827,7 +2045,11 @@ export default function SupplementReminderApp() {
                     role="tab"
                     aria-selected={effectiveTodayTab === 'routines'}
                     onClick={() => setTodayTab('routines')}
-                    className={`w-full min-h-[42px] px-1.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 transition-all whitespace-nowrap ${
+                    className={`w-full min-h-[44px] ${
+                      visibleOverviewTabs.length === 5
+                        ? 'px-1 py-1.5 flex-col gap-0.5 text-[10px]'
+                        : 'px-1.5 flex-row gap-1 text-[11px]'
+                    } rounded-xl font-semibold flex items-center justify-center transition-all whitespace-nowrap ${
                       effectiveTodayTab === 'routines'
                         ? 'bg-emerald-500 text-slate-950 shadow-sm'
                         : 'text-slate-300 hover:text-white'
@@ -1877,7 +2099,11 @@ export default function SupplementReminderApp() {
                     role="tab"
                     aria-selected={effectiveTodayTab === 'vitals'}
                     onClick={() => setTodayTab('vitals')}
-                    className={`w-full min-h-[42px] px-1.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 transition-all whitespace-nowrap ${
+                    className={`w-full min-h-[44px] ${
+                      visibleOverviewTabs.length === 5
+                        ? 'px-1 py-1.5 flex-col gap-0.5 text-[10px]'
+                        : 'px-1.5 flex-row gap-1 text-[11px]'
+                    } rounded-xl font-semibold flex items-center justify-center transition-all whitespace-nowrap ${
                       effectiveTodayTab === 'vitals'
                         ? 'bg-emerald-500 text-slate-950 shadow-sm'
                         : 'text-slate-300 hover:text-white'
@@ -1885,6 +2111,43 @@ export default function SupplementReminderApp() {
                   >
                     <Activity className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>Vital</span>
+                  </button>
+                </HoverActionMenu>
+                )}
+
+                {visibleOverviewTabs.includes('reflection') && (
+                <HoverActionMenu
+                  menuLabel="Reflexion Hovermenü"
+                  headerTitle="Reflexionsraum"
+                  position="below"
+                  align="right"
+                  actions={[
+                    {
+                      id: 'tab-ref-walk',
+                      label: 'Gehen & Freie Assoziation',
+                      icon: Feather,
+                      accent: 'emerald',
+                      onSelect: () => setTodayTab('reflection'),
+                    },
+                  ]}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveTodayTab === 'reflection'}
+                    onClick={() => setTodayTab('reflection')}
+                    className={`w-full min-h-[44px] ${
+                      visibleOverviewTabs.length === 5
+                        ? 'px-1 py-1.5 flex-col gap-0.5 text-[10px]'
+                        : 'px-1.5 flex-row gap-1 text-[11px]'
+                    } rounded-xl font-semibold flex items-center justify-center transition-all whitespace-nowrap ${
+                      effectiveTodayTab === 'reflection'
+                        ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Feather className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Reflexion</span>
                   </button>
                 </HoverActionMenu>
                 )}
@@ -2208,6 +2471,80 @@ export default function SupplementReminderApp() {
                     />
                   )}
 
+                  {/* Recent Quick-Logged Symptoms & Subjective States (Non-Alarmist) */}
+                  {symptomLogs.length > 0 && (
+                    <section
+                      aria-label="Aktuelle Symptom- und Befindens-Logs"
+                      className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] font-medium text-cyan-300/90">
+                            Schnellerfassung · Verlauf
+                          </p>
+                          <h2 className="font-display text-sm font-semibold text-slate-100 mt-0.5">
+                            Symptom- &amp; Befindens-Logs
+                          </h2>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setQuickLogOpen(true)}
+                          className="min-h-[38px] px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-semibold text-slate-200 transition-colors"
+                        >
+                          + Neu
+                        </button>
+                      </div>
+                      <div className="space-y-2">
+                        {symptomLogs.slice(0, 3).map((entry) => {
+                          const meta = classifySymptomIntensity(entry.intensity);
+                          const toneClass =
+                            meta.tone === 'calm'
+                              ? 'bg-emerald-500/12 border-emerald-400/25 text-emerald-200'
+                              : meta.tone === 'mild'
+                                ? 'bg-cyan-500/12 border-cyan-400/25 text-cyan-200'
+                                : meta.tone === 'moderate'
+                                  ? 'bg-amber-500/12 border-amber-400/25 text-amber-200'
+                                  : 'bg-amber-600/18 border-amber-400/35 text-amber-100';
+                          return (
+                            <div
+                              key={entry.id}
+                              className="rounded-2xl bg-[#070B14]/70 border border-white/[0.08] p-3 space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border text-[11px] font-semibold ${toneClass}`}
+                                >
+                                  <span className="font-mono tabular-nums">{entry.intensity}/10</span>
+                                  <span>{meta.label}</span>
+                                </span>
+                                <span className="text-[11px] text-slate-400">
+                                  {entry.backdateLabel}
+                                </span>
+                              </div>
+                              {entry.tags.length > 0 && (
+                                <div className="flex flex-wrap gap-1">
+                                  {entry.tags.map((t) => (
+                                    <span
+                                      key={t}
+                                      className="text-[10.5px] text-slate-300 bg-white/[0.05] border border-white/[0.08] px-2 py-0.5 rounded-md"
+                                    >
+                                      {t}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              {entry.note && (
+                                <p className="text-xs text-slate-400 leading-relaxed">
+                                  {entry.note}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+
                   {/* Bloodwork Quick Card */}
                   {visibilityPrefs.showBloodwork && (
                   <section
@@ -2290,6 +2627,18 @@ export default function SupplementReminderApp() {
                     </button>
                   )}
                 </div>
+              )}
+
+              {/* TAB PANEL 5: REFLEXION (Psychoanalyse & Freie-Assoziation Sprachraum) */}
+              {effectiveTodayTab === 'reflection' && (
+                <PsychoanalysisVoiceView
+                  session={psychoSession}
+                  elapsedSeconds={psychoElapsedSec}
+                  hapticsEnabled={settings.hapticsEnabled}
+                  onUpdateSession={setPsychoSession}
+                  onStartNewSession={handleStartNewPsychoSession}
+                  onMinimizeSession={handleMinimizePsychoSession}
+                />
               )}
             </motion.div>
           )}
@@ -2402,6 +2751,60 @@ export default function SupplementReminderApp() {
           )}
         </AnimatePresence>
       </main>
+
+      {/* Floating Overlays above Bottom Nav: 1-Tap Undo Toast & Minimized Psychoanalysis Session Pill */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-[86px] z-30 px-4 flex flex-col gap-2">
+        <AnimatePresence>
+          {undoToast && (
+            <motion.div
+              key="undo-toast"
+              role="status"
+              aria-live="polite"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 10 }}
+              className="pointer-events-auto rounded-2xl bg-[#111B30]/95 backdrop-blur-xl border border-emerald-400/35 px-3.5 py-2.5 shadow-[0_14px_32px_-8px_rgba(0,0,0,0.85)] flex items-center justify-between gap-2.5"
+            >
+              <span className="text-xs text-slate-100 leading-snug">{undoToast.message}</span>
+              <button
+                type="button"
+                onClick={undoToast.onUndo}
+                className="min-h-[36px] px-2.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-xs font-semibold text-emerald-200 inline-flex items-center gap-1 shrink-0 touch-manipulation"
+              >
+                <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Rückgängig</span>
+              </button>
+            </motion.div>
+          )}
+
+          {isPsychoSessionRunning &&
+            (activeTab !== 'today' || effectiveTodayTab !== 'reflection') && (
+              <motion.button
+                key="minimized-psycho-pill"
+                type="button"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 10 }}
+                onClick={() => {
+                  setActiveTab('today');
+                  setTodayTab('reflection');
+                }}
+                aria-label="Aktive Reflexions-Sitzung wieder öffnen"
+                className="pointer-events-auto w-full min-h-[44px] rounded-2xl bg-[#12161E]/95 backdrop-blur-xl border border-[#8BA89B]/35 px-3.5 py-2 shadow-[0_14px_32px_-8px_rgba(0,0,0,0.85)] flex items-center justify-between gap-2 text-left touch-manipulation"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#8BA89B] animate-pulse shrink-0" />
+                  <span className="text-xs font-medium text-[#E5E8EC] truncate">
+                    Reflexion aktiv · {formatSessionTimer(psychoElapsedSec)}
+                  </span>
+                </span>
+                <span className="text-[11px] font-semibold text-[#8BA89B] shrink-0">
+                  Öffnen
+                </span>
+              </motion.button>
+            )}
+        </AnimatePresence>
+      </div>
 
       {/* Floating Glassmorphism Bottom Navigation Bar (Thumb Zone, <= 15% viewport height) */}
       <nav

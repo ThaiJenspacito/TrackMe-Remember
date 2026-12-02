@@ -32,15 +32,15 @@ test('normalizeVisibilityPrefs defaults missing keys to true and preserves expli
 test('countEnabledVisibilityModules accurately counts full, minimal, and all-hidden presets', () => {
   const full = countEnabledVisibilityModules(DEFAULT_VISIBILITY_PREFS);
   assert.equal(full.enabled, VISIBILITY_TOGGLE_ITEMS.length);
-  assert.equal(full.total, 14);
+  assert.equal(full.total, 15);
 
   const minimal = countEnabledVisibilityModules(MINIMAL_VISIBILITY_PREFS);
   assert.equal(minimal.enabled, 5);
-  assert.equal(minimal.total, 14);
+  assert.equal(minimal.total, 15);
 
   const hidden = countEnabledVisibilityModules(ALL_HIDDEN_VISIBILITY_PREFS);
   assert.equal(hidden.enabled, 0);
-  assert.equal(hidden.total, 14);
+  assert.equal(hidden.total, 15);
 });
 
 test('every category in VISIBILITY_TOGGLE_ITEMS can be individually toggled off and back on', () => {
@@ -75,6 +75,7 @@ test('getVisibleOverviewTabs hides empty tabs and keeps plan always available', 
     'body',
     'routines',
     'vitals',
+    'reflection',
   ]);
 
   assert.deepEqual(getVisibleOverviewTabs(ALL_HIDDEN_VISIBILITY_PREFS), ['plan']);

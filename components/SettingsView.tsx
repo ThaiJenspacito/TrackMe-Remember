@@ -1285,7 +1285,7 @@ export default function SettingsView({
                 type="button"
                 onClick={() => {
                   onApplyVisibilityPreset({ ...DEFAULT_VISIBILITY_PREFS });
-                  showSavedFeedback('Alle 14 Kategorien eingeblendet.');
+                  showSavedFeedback(`Alle ${VISIBILITY_TOGGLE_ITEMS.length} Kategorien eingeblendet.`);
                 }}
                 className="min-h-[38px] px-2 rounded-xl bg-emerald-500/14 hover:bg-emerald-500/22 border border-emerald-400/30 text-[11px] font-semibold text-emerald-200 transition-colors whitespace-nowrap"
               >

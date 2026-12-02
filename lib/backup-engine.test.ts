@@ -102,6 +102,7 @@ test('backup preserves visibilityPrefs, supplementViewMode, and supplement daysO
       showWeeklyTrend: true,
       showAiAdvisor: true,
       showHoverMenus: false,
+      showPsychoanalysisSpace: true,
     },
     supplementViewMode: 'list',
   });

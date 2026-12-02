@@ -1,4 +1,4 @@
-export type OverviewTabId = 'plan' | 'body' | 'routines' | 'vitals';
+export type OverviewTabId = 'plan' | 'body' | 'routines' | 'vitals' | 'reflection';
 
 export interface AppVisibilityPrefs {
   // Startseite & Übersicht
@@ -18,6 +18,7 @@ export interface AppVisibilityPrefs {
   showBloodwork: boolean;
   showAiAdvisor: boolean;
   showHoverMenus: boolean;
+  showPsychoanalysisSpace: boolean;
 }
 
 export type VisibilityPrefKey = keyof AppVisibilityPrefs;
@@ -51,6 +52,7 @@ export const DEFAULT_VISIBILITY_PREFS: AppVisibilityPrefs = {
   showBloodwork: true,
   showAiAdvisor: true,
   showHoverMenus: true,
+  showPsychoanalysisSpace: true,
 };
 
 export const MINIMAL_VISIBILITY_PREFS: AppVisibilityPrefs = {
@@ -68,6 +70,7 @@ export const MINIMAL_VISIBILITY_PREFS: AppVisibilityPrefs = {
   showBloodwork: false,
   showAiAdvisor: true,
   showHoverMenus: false,
+  showPsychoanalysisSpace: false,
 };
 
 export const ALL_HIDDEN_VISIBILITY_PREFS: AppVisibilityPrefs = {
@@ -85,6 +88,7 @@ export const ALL_HIDDEN_VISIBILITY_PREFS: AppVisibilityPrefs = {
   showBloodwork: false,
   showAiAdvisor: false,
   showHoverMenus: false,
+  showPsychoanalysisSpace: false,
 };
 
 export const VISIBILITY_TOGGLE_ITEMS: readonly VisibilityToggleMeta[] = [
@@ -172,6 +176,12 @@ export const VISIBILITY_TOGGLE_ITEMS: readonly VisibilityToggleMeta[] = [
     description: 'Schnellzugriffs-Menüs beim Überfahren von Tabs',
     group: 'funktionen',
   },
+  {
+    key: 'showPsychoanalysisSpace',
+    label: 'Reflexionsraum (Psychoanalyse)',
+    description: 'Ruhiger Sprach- & Chatraum für Gehen, Diskret-Modus & Nachlese',
+    group: 'funktionen',
+  },
 ] as const;
 
 export function normalizeVisibilityPrefs(raw: unknown): AppVisibilityPrefs {
@@ -227,6 +237,9 @@ export function getVisibleOverviewTabs(prefs: AppVisibilityPrefs): OverviewTabId
   }
   if (prefs.showHealthVitals || prefs.showBloodwork || prefs.showAiAdvisor) {
     tabs.push('vitals');
+  }
+  if (prefs.showPsychoanalysisSpace) {
+    tabs.push('reflection');
   }
   return tabs;
 }
