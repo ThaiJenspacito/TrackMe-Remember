@@ -93,7 +93,7 @@ export default function FastingAndMoodSection({
       {showFasting && (
       <section
         aria-label="Fasten Tage erfassen"
-        className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 shadow-[0_20px_42px_-18px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.1)] space-y-3.5"
+        className="rounded-[24px] bg-[#14151E]/80 backdrop-blur-xl border border-amber-400/18 p-4 shadow-[0_20px_42px_-18px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(253,230,138,0.08)] space-y-3.5"
       >
         <div className="flex items-start justify-between gap-2.5">
           <div className="min-w-0">
@@ -206,11 +206,11 @@ export default function FastingAndMoodSection({
       {showMood && (
       <section
         aria-label="Tagesende Befinden Abfrage"
-        className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 shadow-[0_20px_42px_-18px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.1)] space-y-3.5"
+        className="rounded-[24px] bg-[#14151E]/80 backdrop-blur-xl border border-amber-400/18 p-4 shadow-[0_20px_42px_-18px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(253,230,138,0.08)] space-y-3.5"
       >
         <div className="flex items-start justify-between gap-2.5">
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-cyan-300/90">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-300/90">
               <MoonStar className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>Tagesende-Check-in</span>
             </div>

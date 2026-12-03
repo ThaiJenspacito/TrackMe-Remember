@@ -34,13 +34,13 @@ export default function HealthVitalsCard({
   return (
     <section
       aria-label="Vitalwerte aus Google Health und Xiaomi"
-      className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 shadow-[0_20px_42px_-18px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.1)] space-y-3.5"
+      className="rounded-[24px] bg-[#141220]/80 backdrop-blur-xl border border-rose-400/18 p-4 shadow-[0_20px_42px_-18px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(254,205,211,0.08)] space-y-3.5"
     >
       {/* Header Row */}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
-            <HeartPulse className="h-3.5 w-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-rose-300/90">
+            <HeartPulse className="h-3.5 w-3.5 text-rose-300 shrink-0" aria-hidden="true" />
             <span className="truncate">
               {vitals ? `Quelle: ${vitals.sourceLabel}` : 'Google Health & Xiaomi'}
             </span>

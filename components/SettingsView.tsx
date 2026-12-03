@@ -32,6 +32,7 @@ import {
   RotateCcw,
   Scale,
   SlidersHorizontal,
+  Smartphone,
   Smile,
   Sparkles,
   Sunrise,
@@ -168,6 +169,9 @@ interface SettingsViewProps {
   onOpenBluetoothFitband?: () => void;
   connectedFitbandName?: string | null;
   liveFitbandBpm?: number | null;
+  onOpenAppIconBadge?: () => void;
+  appIconBadgeEnabled?: boolean;
+  appIconBadgeLabel?: string | null;
   onOpenBackupTab: () => void;
   onResetDemo: () => void;
 }
@@ -221,6 +225,9 @@ export default function SettingsView({
   onOpenBluetoothFitband,
   connectedFitbandName = null,
   liveFitbandBpm = null,
+  onOpenAppIconBadge,
+  appIconBadgeEnabled = true,
+  appIconBadgeLabel = null,
   onOpenBackupTab,
   onResetDemo,
 }: SettingsViewProps) {
@@ -1256,6 +1263,46 @@ export default function SettingsView({
          ================================================================ */}
       {effectiveSubTab === 'edit' && (
         <div className="space-y-4">
+          {/* App-Icon & Homescreen Badge Configuration (moved here from Main Page) */}
+          {onOpenAppIconBadge && (
+            <section
+              aria-label="App-Icon und Telefon-Badge Anpassung"
+              className="rounded-[24px] bg-[#0D1424]/85 backdrop-blur-xl border border-emerald-400/25 p-4 flex items-center justify-between gap-3 shadow-[0_14px_32px_-16px_rgba(0,0,0,0.75)]"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="h-10 w-10 rounded-2xl bg-emerald-500/14 border border-emerald-400/30 text-emerald-300 flex items-center justify-center shrink-0">
+                  <Smartphone className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
+                    <span>Telefon-Homescreen · Anpassung</span>
+                  </div>
+                  <h2 className="font-display text-sm font-semibold text-white truncate">
+                    App-Icon &amp; Zähler-Badge
+                  </h2>
+                  <p className="text-[11px] text-slate-400 truncate">
+                    {appIconBadgeEnabled
+                      ? `Aktiv · Aktuelle Badge-Anzeige: ${appIconBadgeLabel ?? '0'}`
+                      : 'Deaktiviert · Keine Zahl auf dem Telefon-Icon'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenAppIconBadge}
+                aria-label="Anzeige auf Telefon-Icon konfigurieren"
+                className="min-h-[38px] px-3 rounded-xl bg-emerald-500/16 hover:bg-emerald-500/25 border border-emerald-400/35 text-xs font-semibold text-emerald-100 flex items-center gap-1.5 shrink-0 transition-colors"
+              >
+                <span>App-Icon</span>
+                {appIconBadgeEnabled && appIconBadgeLabel && (
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-400/25 border border-emerald-300/40 text-[10px] font-mono tabular-nums text-emerald-200 flex items-center justify-center">
+                    {appIconBadgeLabel}
+                  </span>
+                )}
+              </button>
+            </section>
+          )}
+
           {/* App Personalization — Show / Hide Values & Features */}
           <section
             aria-label="App-Personalisierung Werte und Funktionen"

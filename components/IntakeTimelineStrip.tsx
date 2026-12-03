@@ -45,7 +45,7 @@ export default function IntakeTimelineStrip({
         time: w.time,
         minutes: parseTimeToMinutes(w.time),
         title: w.title,
-        subtitle: `Sport · ${w.durationMin} Min. · +${w.hydrationBonusMl} ml Wasser`,
+        subtitle: `Training · ${w.durationMin} Min. · +${w.hydrationBonusMl} ml`,
         completedIso: sportCompletedToday[w.id],
       })),
     ];
@@ -142,13 +142,13 @@ export default function IntakeTimelineStrip({
                     isSport ? onToggleSportSession(item.id) : onToggleTaken(item.id)
                   }
                   aria-pressed={isDone}
-                  className={`flex-1 min-w-0 min-h-[44px] rounded-2xl border px-3 py-2 text-left flex items-center justify-between gap-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                  className={`group flex-1 min-w-0 min-h-[44px] rounded-2xl border px-3 py-2 text-left flex items-center justify-between gap-2.5 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
                     isDone
                       ? 'bg-emerald-500/10 border-emerald-400/25'
-                      : 'bg-[#070B14]/70 border-white/[0.07] hover:bg-white/[0.04]'
+                      : 'bg-[#070B14]/70 border-white/[0.07] hover:bg-white/[0.06] hover:border-cyan-400/25'
                   }`}
                 >
-                  <div className="min-w-0 flex items-center gap-2.5">
+                  <div className="min-w-0 flex items-center gap-2.5 flex-1">
                     <span
                       className={`font-mono tabular-nums text-[11px] font-semibold shrink-0 w-10 ${
                         isSport ? 'text-amber-300' : 'text-cyan-300'
@@ -156,7 +156,7 @@ export default function IntakeTimelineStrip({
                     >
                       {item.time}
                     </span>
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p
                         className={`text-xs font-medium truncate ${
                           isDone ? 'text-slate-400 line-through' : 'text-slate-100'
@@ -164,17 +164,21 @@ export default function IntakeTimelineStrip({
                       >
                         {item.title}
                       </p>
-                      <p className="text-[10px] text-slate-400 truncate font-mono tabular-nums">
-                        {isDone && loggedLabel
-                          ? `${isSport ? 'Absolviert' : 'Eingenommen'} · ${loggedLabel}`
-                          : item.subtitle}
-                      </p>
+                      <div className="grid grid-rows-[0fr] opacity-0 group-hover:grid-rows-[1fr] group-hover:opacity-100 group-focus-visible:grid-rows-[1fr] group-focus-visible:opacity-100 transition-all duration-300 ease-out">
+                        <div className="overflow-hidden">
+                          <p className="text-[10px] text-slate-300/90 truncate font-mono tabular-nums pt-0.5">
+                            {isDone && loggedLabel
+                              ? `${isSport ? 'Absolviert' : 'Eingenommen'} · ${loggedLabel} · ${item.subtitle}`
+                              : item.subtitle}
+                          </p>
+                        </div>
+                      </div>
                     </div>
                   </div>
 
                   <span
                     className={`text-[11px] font-semibold shrink-0 ${
-                      isDone ? 'text-emerald-300' : 'text-slate-400'
+                      isDone ? 'text-emerald-300' : 'text-slate-400 group-hover:text-slate-200'
                     }`}
                   >
                     {isDone ? 'Erledigt' : 'Abhaken'}

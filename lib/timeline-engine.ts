@@ -4,11 +4,9 @@ import type {
   RoutineCompletedMap,
   WaterIntakeState,
 } from './wellness-engine';
-import {
-  SPORT_CATEGORY_LABELS,
-  SPORT_INTENSITY_LABELS,
-  type SportCompletedMap,
-  type SportSessionItem,
+import type {
+  SportCompletedMap,
+  SportSessionItem,
 } from './sport-engine';
 
 export type TimelineEntryKind = 'supplement' | 'routine' | 'sport' | 'water';
@@ -133,7 +131,7 @@ export function buildIntakeTimeline(params: {
       time: session.time,
       minutesOfDay,
       title: session.title,
-      subtitle: `Sport · ${session.durationMin} Min. · ${SPORT_CATEGORY_LABELS[session.category]} (${SPORT_INTENSITY_LABELS[session.intensity]})`,
+      subtitle: `Training · ${session.durationMin} Min. · +${session.hydrationBonusMl} ml`,
       note: session.supplementNote,
       completed,
       completedAtLabel: formatIsoToTimeDE(doneAtIso),

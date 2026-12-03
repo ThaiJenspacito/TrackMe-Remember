@@ -81,12 +81,12 @@ export default function SportPlanCard({
   return (
     <section
       aria-label="Sport und Training"
-      className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 shadow-[0_20px_42px_-18px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.1)] space-y-3.5"
+      className="rounded-[24px] bg-[#0C1524]/80 backdrop-blur-xl border border-sky-400/18 p-4 shadow-[0_20px_42px_-18px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(186,230,253,0.08)] space-y-3.5"
     >
       {/* Header Row */}
       <div className="flex items-start justify-between gap-2.5">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-cyan-300/90">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-sky-300/90">
             <Dumbbell className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Bewegung &amp; Regeneration</span>
           </div>
@@ -287,13 +287,14 @@ export default function SportPlanCard({
             return (
               <div
                 key={session.id}
-                className={`rounded-2xl border p-3 transition-colors space-y-2 ${
+                tabIndex={0}
+                className={`group rounded-2xl border p-3 transition-colors space-y-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60 ${
                   isDone
                     ? 'bg-emerald-500/[0.09] border-emerald-400/25'
-                    : 'bg-[#070B14]/70 border-white/[0.07]'
+                    : 'bg-[#070B14]/70 border-white/[0.07] hover:border-cyan-400/25'
                 }`}
               >
-                <div className="flex items-start gap-2.5">
+                <div className="flex items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => onToggleSession(session.id)}
@@ -322,10 +323,14 @@ export default function SportPlanCard({
                       </span>
                     </div>
 
-                    <p className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
-                      {session.durationMin} Min. · {SPORT_CATEGORY_LABELS[session.category]} ·{' '}
-                      {SPORT_INTENSITY_LABELS[session.intensity]}
-                    </p>
+                    <div className="grid grid-rows-[0fr] opacity-0 group-hover:grid-rows-[1fr] group-hover:opacity-100 group-focus-within:grid-rows-[1fr] group-focus-within:opacity-100 transition-all duration-300 ease-out">
+                      <div className="overflow-hidden">
+                        <p className="text-[11px] text-cyan-200/85 font-mono tabular-nums pt-0.5 truncate">
+                          Training · {session.durationMin} Min. · +{session.hydrationBonusMl} ml ·{' '}
+                          {SPORT_CATEGORY_LABELS[session.category]} ({SPORT_INTENSITY_LABELS[session.intensity]})
+                        </p>
+                      </div>
+                    </div>
                   </div>
 
                   <button

@@ -124,6 +124,11 @@ import {
   type OverviewTabId,
   type VisibilityPrefKey,
 } from '@/lib/personalization-engine';
+import {
+  CATEGORY_THEMES,
+  getSlotCircadianStyle,
+} from '@/lib/category-theme';
+import { buildMenuHoverContexts } from '@/lib/menu-hover-context';
 import PhoneViewportShell from './PhoneViewportShell';
 import BioProgressRing3D from './BioProgressRing3D';
 import HoverActionMenu, { HoverMenuEnabledContext } from './HoverActionMenu';
@@ -166,6 +171,17 @@ import EmailPreviewModal from './EmailPreviewModal';
 import PsychoanalysisVoiceView from './PsychoanalysisVoiceView';
 import QuickHealthLogSheet from './QuickHealthLogSheet';
 import FirebaseAccountModal from './FirebaseAccountModal';
+import CustomKpiDashboardCard from './CustomKpiDashboardCard';
+import GoogleCalendarSyncCard from './GoogleCalendarSyncCard';
+import {
+  DASHBOARD_PRESETS,
+  DEFAULT_DASHBOARD_METRIC_SLOTS,
+  buildDashboardMetricViewModels,
+  calculateOverallDayProgress,
+  normalizeDashboardMetricSlots,
+  updateDashboardMetricSlot,
+  type DashboardMetricId,
+} from '@/lib/custom-kpi-dashboard';
 import { useFirebaseAuth } from './FirebaseProvider';
 import {
   deleteSupplementFromCloud,
@@ -213,6 +229,7 @@ const STORAGE_KEYS = {
   savedFitband: 'supplement-reminder:v1:saved-fitband',
   psychoSession: 'supplement-reminder:v1:psycho-session',
   symptomLogs: 'supplement-reminder:v1:symptom-logs',
+  dashboardSlots: 'supplement-reminder:v1:dashboard-kpi-slots',
 };
 
 export default function SupplementReminderApp() {
@@ -278,12 +295,17 @@ export default function SupplementReminderApp() {
   const [firebaseModalOpen, setFirebaseModalOpen] = useState(false);
   const [cloudSyncingNow, setCloudSyncingNow] = useState(false);
   const [cloudSyncFeedback, setCloudSyncFeedback] = useState<string | null>(null);
+  const [dashboardSlots, setDashboardSlots] = useState<DashboardMetricId[]>(
+    DEFAULT_DASHBOARD_METRIC_SLOTS
+  );
+  const [kpiHighlighted, setKpiHighlighted] = useState(false);
   const [undoToast, setUndoToast] = useState<{ message: string; onUndo: () => void } | null>(null);
   const undoTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const {
     user: firebaseUser,
     authReady: firebaseAuthReady,
+    lastSyncedAt: firebaseLastSyncedAt,
     setSyncStatus: setFirebaseSyncStatus,
     setLastSyncedAt: setFirebaseLastSyncedAt,
   } = useFirebaseAuth();
@@ -346,6 +368,11 @@ export default function SupplementReminderApp() {
           if (Array.isArray(parsedRoutines)) {
             setRoutines(parsedRoutines);
           }
+        }
+
+        const savedDashboardSlots = window.localStorage.getItem(STORAGE_KEYS.dashboardSlots);
+        if (savedDashboardSlots) {
+          setDashboardSlots(normalizeDashboardMetricSlots(JSON.parse(savedDashboardSlots)));
         }
 
         const savedRoutinesDoneRaw = window.localStorage.getItem(
@@ -791,6 +818,221 @@ export default function SupplementReminderApp() {
       month: 'long',
     });
   }, []);
+
+  const dashboardMetricModels = useMemo(() => {
+    const moodValMap: Record<string, number> = {
+      sehr_gut: 5,
+      gut: 4.2,
+      mittel: 3.2,
+      schlecht: 2.0,
+    };
+    const todayMoodEntry = moodHistory[todayKey];
+    const moodScoreToday = todayMoodEntry
+      ? moodValMap[todayMoodEntry.mood] ?? 4.2
+      : 4.2;
+
+    const sportDoneMin = sportSessions
+      .filter((s) => Boolean(sportCompletedToday[s.id]))
+      .reduce((acc, s) => acc + s.durationMin, 0);
+    const sportGoalMin =
+      sportSessions.reduce((acc, s) => acc + s.durationMin, 0) || 60;
+
+    const optimalLabCount =
+      bloodwork?.markers.filter((m) => m.status === 'optimal').length ?? 4;
+    const totalLabCount = bloodwork?.markers.length ?? 4;
+
+    return buildDashboardMetricViewModels({
+      supplementsTakenCount: progress.takenCount,
+      supplementsTotalCount: todaysSupplements.length,
+      weeklyAdherenceSeries: weeklyStats.days.map((d) => d.percentage),
+      latestWeightKg: weightStats.latestWeightKg,
+      weightDelta7dKg: weightStats.delta7DaysKg,
+      weightSeriesKg: weightStats.days.map(
+        (d) => d.weightKg ?? weightStats.latestWeightKg ?? 76.9
+      ),
+      waterIntakeMl: water.intakeMl,
+      waterGoalMl: water.goalMl,
+      fastingProtocolToday: fastingDays[todayKey]?.protocol ?? null,
+      fastingHoursSeries: [16, 16, 18, 16, 0, 16, fastingDays[todayKey] ? 16 : 0],
+      systolic: healthVitals?.bloodPressure.systolic ?? null,
+      diastolic: healthVitals?.bloodPressure.diastolic ?? null,
+      restingBpm:
+        liveFitbandReading?.bpm ?? healthVitals?.heartRate.restingBpm ?? null,
+      sleepTotalMinutes: healthVitals?.sleep.totalMinutes ?? null,
+      sleepDeepMinutes: healthVitals?.sleep.deepMinutes ?? null,
+      spo2Percent: healthVitals?.bloodOxygen.spo2Percent ?? null,
+      routinesDoneCount: Object.keys(routinesCompletedToday).length,
+      routinesTotalCount: routines.length,
+      sportDoneMinutes: sportDoneMin,
+      sportGoalMinutes: sportGoalMin,
+      moodScoreToday,
+      moodSeries: [3.9, 4.1, 4.3, 4.0, 4.4, 4.3, moodScoreToday],
+      bloodworkOptimalCount: optimalLabCount,
+      bloodworkTotalCount: totalLabCount,
+    });
+  }, [
+    moodHistory,
+    todayKey,
+    sportSessions,
+    sportCompletedToday,
+    bloodwork,
+    progress.takenCount,
+    todaysSupplements.length,
+    weeklyStats.days,
+    weightStats.latestWeightKg,
+    weightStats.delta7DaysKg,
+    weightStats.days,
+    water.intakeMl,
+    water.goalMl,
+    fastingDays,
+    healthVitals,
+    liveFitbandReading,
+    routinesCompletedToday,
+    routines.length,
+  ]);
+
+  const handleChangeDashboardSlot = (
+    slotIndex: number,
+    nextMetricId: DashboardMetricId
+  ) => {
+    setDashboardSlots((prev) => {
+      const updated = updateDashboardMetricSlot(prev, slotIndex, nextMetricId);
+      try {
+        window.localStorage.setItem(
+          STORAGE_KEYS.dashboardSlots,
+          JSON.stringify(updated)
+        );
+      } catch {
+        // ignore storage errors
+      }
+      return updated;
+    });
+  };
+
+  const handleApplyDashboardPreset = (presetSlots: DashboardMetricId[]) => {
+    const normalized = normalizeDashboardMetricSlots(presetSlots);
+    setDashboardSlots(normalized);
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.dashboardSlots,
+        JSON.stringify(normalized)
+      );
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleFocusKpiDashboard = () => {
+    setActiveTab('today');
+    setKpiHighlighted(true);
+    setTimeout(() => {
+      const el = document.getElementById('custom-kpi-dashboard');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+    setTimeout(() => setKpiHighlighted(false), 2200);
+  };
+
+  const overallDayProgress = useMemo(
+    () =>
+      calculateOverallDayProgress({
+        supplementsTakenCount: progress.takenCount,
+        supplementsTotalCount: todaysSupplements.length,
+        waterIntakeMl: water.intakeMl,
+        waterGoalMl: water.goalMl,
+        routinesDoneCount: Object.keys(routinesCompletedToday).length,
+        routinesTotalCount: routines.length,
+        sportDoneCount: Object.keys(sportCompletedToday).length,
+        sportTotalCount: sportSessions.length,
+        ledSegmentCount: 20,
+      }),
+    [
+      progress.takenCount,
+      todaysSupplements.length,
+      water.intakeMl,
+      water.goalMl,
+      routinesCompletedToday,
+      routines.length,
+      sportCompletedToday,
+      sportSessions.length,
+    ]
+  );
+
+  const menuHoverContexts = useMemo(
+    () =>
+      buildMenuHoverContexts({
+        takenCount: progress.takenCount,
+        totalSupplementsCount: todaysSupplements.length,
+        dailyPercentage: progress.percentage,
+        nextDueSupplement: progress.nextDue,
+        synergyCount,
+        resolvedConflictCount,
+        latestWeightKg: weightStats.latestWeightKg,
+        weightGoalKg: weightStats.goalKg,
+        delta7DaysKg: weightStats.delta7DaysKg,
+        fastingProtocolToday: fastingDays[todayKey]?.protocol ?? null,
+        moodLabelToday: moodHistory[todayKey]
+          ? MOOD_LABELS[moodHistory[todayKey].mood]
+          : null,
+        waterIntakeMl: water.intakeMl,
+        waterGoalMl: water.goalMl,
+        routinesDoneCount: Object.keys(routinesCompletedToday).length,
+        routinesTotalCount: routines.length,
+        sportDoneCount: Object.keys(sportCompletedToday).length,
+        sportTotalCount: sportSessions.length,
+        restingBpm: healthVitals?.heartRate.restingBpm ?? null,
+        systolic: healthVitals?.bloodPressure.systolic ?? null,
+        diastolic: healthVitals?.bloodPressure.diastolic ?? null,
+        bloodworkMarkersCount: bloodwork?.markers.length ?? 0,
+        symptomLogsCount: symptomLogs.length,
+        psychoEntriesCount: psychoSession.entries.length,
+        psychoElapsedLabel: `${String(Math.floor(psychoElapsedSec / 60)).padStart(2, '0')}:${String(psychoElapsedSec % 60).padStart(2, '0')}`,
+        isPsychoRunning: isPsychoSessionRunning,
+        connectedFitbandName: connectedFitband?.name ?? null,
+        liveFitbandBpm: liveFitbandReading?.bpm ?? null,
+        firebaseUserDisplay:
+          firebaseUser?.displayName || firebaseUser?.email || null,
+        lastSyncedLabel: firebaseLastSyncedAt
+          ? new Date(firebaseLastSyncedAt).toLocaleTimeString('de-DE', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : null,
+        remindersEnabledCount: sortedSupplements.filter((s) => s.reminderEnabled)
+          .length,
+        nextUpdateVersion: NEXT_UPCOMING_UPDATE.version,
+      }),
+    [
+      progress.takenCount,
+      progress.percentage,
+      progress.nextDue,
+      todaysSupplements.length,
+      synergyCount,
+      resolvedConflictCount,
+      weightStats.latestWeightKg,
+      weightStats.goalKg,
+      weightStats.delta7DaysKg,
+      fastingDays,
+      todayKey,
+      moodHistory,
+      water.intakeMl,
+      water.goalMl,
+      routinesCompletedToday,
+      routines.length,
+      sportCompletedToday,
+      sportSessions.length,
+      healthVitals,
+      bloodwork,
+      symptomLogs.length,
+      psychoSession.entries.length,
+      psychoElapsedSec,
+      isPsychoSessionRunning,
+      connectedFitband,
+      liveFitbandReading,
+      firebaseUser,
+      firebaseLastSyncedAt,
+      sortedSupplements,
+    ]
+  );
 
   const handleToggleTaken = (id: string) => {
     const isCurrentlyTaken = Boolean(takenToday[id]);
@@ -1574,43 +1816,119 @@ export default function SupplementReminderApp() {
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => setBluetoothModalOpen(true)}
-                    aria-label={
-                      connectedFitband
-                        ? `Bluetooth Fitband verbunden: ${connectedFitband.name}`
-                        : 'Fitband per Bluetooth koppeln'
-                    }
-                    className={`min-h-[44px] min-w-[44px] px-2.5 rounded-2xl border flex items-center justify-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
-                      connectedFitband
-                        ? 'bg-emerald-500/16 border-emerald-400/35 text-emerald-300 hover:bg-emerald-500/24'
-                        : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.09] text-cyan-300'
-                    }`}
-                  >
-                    {connectedFitband ? (
-                      <BluetoothConnected className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <Bluetooth className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    )}
-                    {liveFitbandReading && (
-                      <span className="font-mono tabular-nums text-[11px] font-semibold">
-                        {liveFitbandReading.bpm}
-                      </span>
-                    )}
-                  </button>
-
+                  {/* Google Login Button directly in Main Page Header */}
                   <HoverActionMenu
-                    menuLabel="Einstellungen Schnellmenü"
-                    headerTitle="Einstellungen"
+                    menuLabel="Google Login & Cloud Schnellmenü"
+                    headerTitle="Google Konto & Kalender Sync"
+                    contextInfo={menuHoverContexts.header.cloud}
                     position="below"
                     align="right"
                     actions={[
+                      {
+                        id: 'hdr-google-auth',
+                        label: firebaseUser
+                          ? `Google Konto (${firebaseUser.displayName || firebaseUser.email || 'Aktiv'})`
+                          : 'Mit Google anmelden',
+                        description: 'Cloud-Login & Echtzeit-Synchronisierung',
+                        icon: Cloud,
+                        accent: 'emerald',
+                        onSelect: () => setFirebaseModalOpen(true),
+                      },
+                      {
+                        id: 'hdr-google-calendar',
+                        label: 'Google Kalender & Erinnerungen',
+                        description: 'Termine, Supplements & Routinen syncen',
+                        icon: CalendarClock,
+                        accent: 'sky',
+                        onSelect: () => setActiveTab('reminders'),
+                      },
+                      {
+                        id: 'hdr-drive',
+                        label: 'Google Drive Backup',
+                        description: 'Verschlüsselte JSON-Sicherung',
+                        icon: Cloud,
+                        accent: 'sky',
+                        onSelect: () => setActiveTab('reminders'),
+                      },
+                    ]}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setFirebaseModalOpen(true)}
+                      aria-label={
+                        firebaseUser
+                          ? `Google Konto verbunden: ${firebaseUser.displayName || firebaseUser.email}`
+                          : 'Mit Google anmelden und synchronisieren'
+                      }
+                      className={`relative min-h-[42px] px-3 rounded-2xl border flex items-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                        firebaseUser
+                          ? 'bg-emerald-500/16 border-emerald-400/35 text-emerald-100 hover:bg-emerald-500/24'
+                          : 'bg-white/[0.08] hover:bg-white/[0.14] border-white/[0.14] text-white'
+                      }`}
+                    >
+                      <svg
+                        viewBox="0 0 48 48"
+                        className="h-4 w-4 shrink-0"
+                        aria-hidden="true"
+                      >
+                        <path
+                          fill="#EA4335"
+                          d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                        />
+                        <path
+                          fill="#4285F4"
+                          d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                        />
+                      </svg>
+                      <span className="text-xs font-semibold whitespace-nowrap max-w-[96px] truncate">
+                        {firebaseUser
+                          ? firebaseUser.displayName?.split(' ')[0] || 'Google aktiv'
+                          : 'Google Login'}
+                      </span>
+                      {firebaseUser && (
+                        <span
+                          aria-hidden="true"
+                          className="h-2 w-2 rounded-full bg-emerald-400 shrink-0"
+                        />
+                      )}
+                    </button>
+                  </HoverActionMenu>
+
+                  <HoverActionMenu
+                    menuLabel="Einstellungen Schnellmenü"
+                    headerTitle="Einstellungen & Geräte"
+                    contextInfo={menuHoverContexts.header.settings}
+                    position="below"
+                    align="right"
+                    actions={[
+                      {
+                        id: 'hdr-ble-settings',
+                        label: connectedFitband
+                          ? `Fitband (${connectedFitband.name})`
+                          : 'Fitband per Bluetooth koppeln',
+                        description: 'Xiaomi Mi Band, Polar, Garmin & BLE',
+                        meta: liveFitbandReading ? `${liveFitbandReading.bpm} bpm` : undefined,
+                        icon: connectedFitband ? BluetoothConnected : Bluetooth,
+                        accent: 'sky',
+                        onSelect: () => {
+                          setActiveTab('settings');
+                          setBluetoothModalOpen(true);
+                        },
+                      },
                       ...(visibilityPrefs.showAiAdvisor
                         ? [
                             {
                               id: 'hdr-advisor',
-                              label: 'KI-Berater Chat (4 Modelle)',
+                              label: 'KI-Berater Chat',
+                              description: 'GPT · Claude · Gemini · Grok',
                               icon: Bot,
                               accent: 'emerald' as const,
                               onSelect: () => {
@@ -1623,6 +1941,7 @@ export default function SupplementReminderApp() {
                       {
                         id: 'hdr-analytics',
                         label: 'Auswertungen & Diagramme',
+                        description: '7-Tage Konsistenz, Gewicht & Wasser',
                         icon: BarChart3,
                         accent: 'emerald',
                         onSelect: () => {
@@ -1633,8 +1952,9 @@ export default function SupplementReminderApp() {
                       {
                         id: 'hdr-edit',
                         label: 'Personalisieren & Bearbeiten',
+                        description: 'Module ein-/ausblenden & Zeitpläne',
                         icon: SlidersHorizontal,
-                        accent: 'cyan',
+                        accent: 'sky',
                         onSelect: () => {
                           setSettingsSubTab('edit');
                           setActiveTab('settings');
@@ -1643,8 +1963,9 @@ export default function SupplementReminderApp() {
                       {
                         id: 'hdr-import',
                         label: 'Google Health & Xiaomi',
+                        description: 'Vitalwerte & Laborbefunde',
                         icon: Activity,
-                        accent: 'cyan',
+                        accent: 'rose',
                         onSelect: () => {
                           setSettingsSubTab('import');
                           setActiveTab('settings');
@@ -1652,9 +1973,10 @@ export default function SupplementReminderApp() {
                       },
                       {
                         id: 'hdr-updates',
-                        label: `Updates (Nächstes: v${NEXT_UPCOMING_UPDATE.version})`,
+                        label: 'App-Updates',
+                        meta: `v${NEXT_UPCOMING_UPDATE.version}`,
                         icon: RefreshCw,
-                        accent: 'cyan',
+                        accent: 'sky',
                         onSelect: () => {
                           setSettingsSubTab('updates');
                           setActiveTab('settings');
@@ -1668,73 +1990,16 @@ export default function SupplementReminderApp() {
                         setSettingsSubTab(visibilityPrefs.showAiAdvisor ? 'advisor' : 'analytics');
                         setActiveTab('settings');
                       }}
-                      aria-label="Einstellungen, Auswertungen und Import öffnen"
-                      className="min-h-[44px] min-w-[44px] rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] text-emerald-300 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                      aria-label="Einstellungen, Bluetooth-Fitband und Import öffnen"
+                      className="min-h-[42px] min-w-[42px] rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] text-emerald-300 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                     >
                       <Settings className="h-4.5 w-4.5" aria-hidden="true" />
-                    </button>
-                  </HoverActionMenu>
-
-                  <HoverActionMenu
-                    menuLabel="Cloud & Backup Schnellmenü"
-                    headerTitle="Cloud & Konto"
-                    position="below"
-                    align="right"
-                    actions={[
-                      {
-                        id: 'hdr-firebase',
-                        label: firebaseUser
-                          ? `Firebase aktiv (${firebaseUser.displayName || 'Konto'})`
-                          : 'Firebase Cloud-Login (Google)',
-                        icon: Cloud,
-                        accent: 'emerald',
-                        onSelect: () => setFirebaseModalOpen(true),
-                      },
-                      {
-                        id: 'hdr-drive',
-                        label: 'Google Drive Backup',
-                        icon: Cloud,
-                        accent: 'cyan',
-                        onSelect: () => setActiveTab('reminders'),
-                      },
-                      {
-                        id: 'hdr-push',
-                        label: 'Test-Push senden',
-                        icon: Bell,
-                        accent: 'emerald',
-                        onSelect: () => {
-                          void handleTriggerTestPush();
-                        },
-                      },
-                    ]}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setFirebaseModalOpen(true)}
-                      aria-label={
-                        firebaseUser
-                          ? `Firebase Cloud verbunden: ${firebaseUser.displayName || firebaseUser.email}`
-                          : 'Firebase Cloud-Login und Synchronisierung öffnen'
-                      }
-                      className={`relative min-h-[44px] min-w-[44px] rounded-2xl border flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
-                        firebaseUser
-                          ? 'bg-emerald-500/16 border-emerald-400/35 text-emerald-300 hover:bg-emerald-500/24'
-                          : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.09] text-cyan-300'
-                      }`}
-                    >
-                      <Cloud className="h-4.5 w-4.5" aria-hidden="true" />
-                      {firebaseUser && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#070B14]"
-                        />
-                      )}
                     </button>
                   </HoverActionMenu>
                 </div>
               </header>
 
-              {/* Compact Daily Bio Progress Summary (hidden in Reflexion for a serene voice stage) */}
+              {/* Compact Daily Bio Progress Summary (App-Icon moved to Settings -> Anpassen) */}
               {visibilityPrefs.showBioRing && effectiveTodayTab !== 'reflection' && (
                 <BioProgressRing3D
                   takenCount={progress.takenCount}
@@ -1744,276 +2009,19 @@ export default function SupplementReminderApp() {
                   synergyCount={synergyCount}
                   resolvedConflictCount={resolvedConflictCount}
                   onQuickTakeNext={handleMarkTaken}
-                  appIconBadgeEnabled={appIconBadgeEnabled}
-                  appIconBadgeLabel={appBadgeState.iconBadgeLabel}
-                  onOpenAppIconBadge={() => setAppIconBadgeModalOpen(true)}
                 />
               )}
 
-              {/* Compact Live Status Strip (Gewicht · Wasser · Fasten/Mood) with Hover Menus */}
-              {visibilityPrefs.showQuickStatusStrip &&
-                effectiveTodayTab !== 'reflection' &&
-                (visibilityPrefs.showWeightControl ||
-                  visibilityPrefs.showWaterTracker ||
-                  visibilityPrefs.showFastingTracker ||
-                  visibilityPrefs.showDailyMood) && (
-              <div
-                aria-label="Tages-Kurzstatus"
-                className={`grid ${
-                  [
-                    visibilityPrefs.showWeightControl,
-                    visibilityPrefs.showWaterTracker,
-                    visibilityPrefs.showFastingTracker || visibilityPrefs.showDailyMood,
-                  ].filter(Boolean).length === 3
-                    ? 'grid-cols-3'
-                    : [
-                          visibilityPrefs.showWeightControl,
-                          visibilityPrefs.showWaterTracker,
-                          visibilityPrefs.showFastingTracker || visibilityPrefs.showDailyMood,
-                        ].filter(Boolean).length === 2
-                      ? 'grid-cols-2'
-                      : 'grid-cols-1'
-                } gap-2`}
-              >
-                {/* Gewicht Quick Tile + Hover Menu */}
-                {visibilityPrefs.showWeightControl && (
-                <HoverActionMenu
-                  menuLabel="Gewichtskontrolle Schnellmenü"
-                  headerTitle="Gewichtskontrolle"
-                  position="below"
-                  align="left"
-                  actions={[
-                    {
-                      id: 'quick-weight-open',
-                      label: 'Gewichtskontrolle öffnen',
-                      icon: Scale,
-                      accent: 'emerald',
-                      onSelect: () => setTodayTab('body'),
-                    },
-                    {
-                      id: 'quick-weight-minus',
-                      label: 'Heute −0,1 kg erfassen',
-                      meta:
-                        weightStats.latestWeightKg !== null
-                          ? `${formatWeightKgDE(weightStats.latestWeightKg - 0.1)}`
-                          : undefined,
-                      icon: Scale,
-                      accent: 'cyan',
-                      onSelect: () => {
-                        const base = weightStats.latestWeightKg ?? 75.0;
-                        handleRecordWeight(base - 0.1);
-                      },
-                    },
-                    {
-                      id: 'quick-weight-plus',
-                      label: 'Heute +0,1 kg erfassen',
-                      meta:
-                        weightStats.latestWeightKg !== null
-                          ? `${formatWeightKgDE(weightStats.latestWeightKg + 0.1)}`
-                          : undefined,
-                      icon: Scale,
-                      accent: 'amber',
-                      onSelect: () => {
-                        const base = weightStats.latestWeightKg ?? 75.0;
-                        handleRecordWeight(base + 0.1);
-                      },
-                    },
-                    {
-                      id: 'quick-weight-chart',
-                      label: '7-Tage-Diagramm',
-                      icon: BarChart3,
-                      accent: 'emerald',
-                      onSelect: () => {
-                        setSettingsSubTab('analytics');
-                        setActiveTab('settings');
-                      },
-                    },
-                  ]}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setTodayTab('body')}
-                    aria-label="Gewichtskontrolle in der Hauptübersicht öffnen"
-                    className={`w-full rounded-2xl border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
-                      todayTab === 'body'
-                        ? 'bg-emerald-500/12 border-emerald-400/35'
-                        : 'bg-[#0D1424]/75 border-white/[0.09] hover:border-white/[0.18]'
-                    }`}
-                  >
-                    <span className="flex items-center gap-1 text-[10px] font-medium text-emerald-300">
-                      <Scale className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      <span className="truncate">Gewicht</span>
-                    </span>
-                    <p className="font-mono tabular-nums text-xs font-bold text-white mt-0.5 truncate">
-                      {weightStats.latestWeightKg !== null
-                        ? `${formatWeightKgDE(weightStats.latestWeightKg)} kg`
-                        : '— kg'}
-                    </p>
-                    <p className="text-[10px] font-mono tabular-nums text-slate-400 truncate">
-                      {weightStats.delta7DaysKg !== null
-                        ? `${weightStats.delta7DaysKg > 0 ? '+' : ''}${formatWeightKgDE(weightStats.delta7DaysKg)} kg`
-                        : `Ziel ${formatWeightKgDE(weightStats.goalKg)}`}
-                    </p>
-                  </button>
-                </HoverActionMenu>
-                )}
-
-                {/* Wasser Quick Tile + Hover Menu */}
-                {visibilityPrefs.showWaterTracker && (
-                <HoverActionMenu
-                  menuLabel="Wasseraufnahme Schnellmenü"
-                  headerTitle="Wasseraufnahme"
-                  position="below"
-                  align="center"
-                  actions={[
-                    {
-                      id: 'quick-water-250',
-                      label: '+250 ml Glas trinken',
-                      meta: '+250',
-                      icon: Droplets,
-                      accent: 'cyan',
-                      onSelect: () => handleAddWater(250, 'Glas Wasser'),
-                    },
-                    {
-                      id: 'quick-water-500',
-                      label: '+500 ml Flasche',
-                      meta: '+500',
-                      icon: Droplets,
-                      accent: 'emerald',
-                      onSelect: () => handleAddWater(500, 'Trinkflasche'),
-                    },
-                    {
-                      id: 'quick-water-open',
-                      label: 'Routinen & Wasser öffnen',
-                      icon: Sunrise,
-                      accent: 'cyan',
-                      onSelect: () => setTodayTab('routines'),
-                    },
-                  ]}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setTodayTab('routines')}
-                    aria-label="Wasseraufnahme und Routinen öffnen"
-                    className={`w-full rounded-2xl border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
-                      todayTab === 'routines'
-                        ? 'bg-cyan-500/12 border-cyan-400/35'
-                        : 'bg-[#0D1424]/75 border-white/[0.09] hover:border-white/[0.18]'
-                    }`}
-                  >
-                    <span className="flex items-center gap-1 text-[10px] font-medium text-cyan-300">
-                      <Droplets className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      <span className="truncate">Wasser</span>
-                    </span>
-                    <p className="font-mono tabular-nums text-xs font-bold text-white mt-0.5 truncate">
-                      {water.intakeMl.toLocaleString('de-DE')} ml
-                    </p>
-                    <p className="text-[10px] font-mono tabular-nums text-slate-400 truncate">
-                      Ziel {(water.goalMl / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 })} L
-                    </p>
-                  </button>
-                </HoverActionMenu>
-                )}
-
-                {/* Fasten & Befinden Quick Tile + Hover Menu */}
-                {(visibilityPrefs.showFastingTracker || visibilityPrefs.showDailyMood) && (
-                <HoverActionMenu
-                  menuLabel="Fasten und Befinden Schnellmenü"
-                  headerTitle={
-                    visibilityPrefs.showFastingTracker && visibilityPrefs.showDailyMood
-                      ? 'Fasten & Befinden'
-                      : visibilityPrefs.showFastingTracker
-                        ? 'Fasten'
-                        : 'Tagesbefinden'
-                  }
-                  position="below"
-                  align="right"
-                  actions={[
-                    ...(visibilityPrefs.showFastingTracker
-                      ? [
-                          {
-                            id: 'quick-fasting-toggle',
-                            label: fastingDays[todayKey]
-                              ? 'Fastentag deaktivieren'
-                              : 'Heute als Fastentag (16:8)',
-                            icon: Flame,
-                            accent: 'amber' as const,
-                            onSelect: () =>
-                              handleToggleTodayFasting(fastingDays[todayKey]?.protocol ?? '16:8'),
-                          },
-                        ]
-                      : []),
-                    ...(visibilityPrefs.showDailyMood
-                      ? [
-                          {
-                            id: 'quick-mood-gut',
-                            label: 'Befinden: Gut',
-                            icon: Smile,
-                            accent: 'emerald' as const,
-                            onSelect: () => handleRecordTodayMood('gut'),
-                          },
-                          {
-                            id: 'quick-mood-mittel',
-                            label: 'Befinden: Mittel',
-                            icon: Smile,
-                            accent: 'amber' as const,
-                            onSelect: () => handleRecordTodayMood('mittel'),
-                          },
-                        ]
-                      : []),
-                    {
-                      id: 'quick-body-open',
-                      label: 'Körper-Tab öffnen',
-                      icon: Scale,
-                      accent: 'cyan',
-                      onSelect: () => setTodayTab('body'),
-                    },
-                  ]}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setTodayTab('body')}
-                    aria-label="Fasten und Tagesbefinden öffnen"
-                    className={`w-full rounded-2xl border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
-                      visibilityPrefs.showFastingTracker && fastingDays[todayKey]
-                        ? 'bg-amber-500/12 border-amber-400/35'
-                        : 'bg-[#0D1424]/75 border-white/[0.09] hover:border-white/[0.18]'
-                    }`}
-                  >
-                    <span className="flex items-center gap-1 text-[10px] font-medium text-amber-300">
-                      {visibilityPrefs.showFastingTracker ? (
-                        <Flame className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      ) : (
-                        <Smile className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      )}
-                      <span className="truncate">
-                        {visibilityPrefs.showFastingTracker ? 'Fasten' : 'Befinden'}
-                      </span>
-                    </span>
-                    <p className="font-mono tabular-nums text-xs font-bold text-white mt-0.5 truncate">
-                      {visibilityPrefs.showFastingTracker
-                        ? fastingDays[todayKey]
-                          ? fastingDays[todayKey].protocol
-                          : 'Inaktiv'
-                        : moodHistory[todayKey]
-                          ? MOOD_LABELS[moodHistory[todayKey].mood]
-                          : 'Offen'}
-                    </p>
-                    <p className="text-[10px] text-slate-400 truncate">
-                      {visibilityPrefs.showFastingTracker && visibilityPrefs.showDailyMood
-                        ? moodHistory[todayKey]
-                          ? `Mood: ${MOOD_LABELS[moodHistory[todayKey].mood]}`
-                          : 'Check-in offen'
-                        : visibilityPrefs.showFastingTracker
-                          ? fastingDays[todayKey]
-                            ? 'Heute aktiv'
-                            : 'Starten'
-                          : 'Abend-Check-in'}
-                    </p>
-                  </button>
-                </HoverActionMenu>
-                )}
-              </div>
+              {/* Large Customizable 6-Value KPI & Chart Dashboard Tile */}
+              {effectiveTodayTab !== 'reflection' && (
+                <CustomKpiDashboardCard
+                  selectedSlots={dashboardSlots}
+                  metricModels={dashboardMetricModels}
+                  onChangeSlot={handleChangeDashboardSlot}
+                  onApplyPreset={handleApplyDashboardPreset}
+                  onSelectCategoryTab={(tab) => setTodayTab(tab)}
+                  highlighted={kpiHighlighted}
+                />
               )}
 
               {/* Zero-Typing 1-Tap Quick-Log Trigger (Mobile-Health-UX) */}
@@ -2022,10 +2030,10 @@ export default function SupplementReminderApp() {
                   type="button"
                   onClick={() => setQuickLogOpen(true)}
                   aria-label="Schnellerfassung für Symptom, Blutdruck, Wasser oder Gewicht öffnen"
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl bg-[#0D1424]/75 hover:bg-[#111B30] border border-emerald-400/20 hover:border-emerald-400/35 flex items-center justify-between gap-2 text-left transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-2xl bg-[#131220]/78 hover:bg-[#191628] border border-rose-400/18 hover:border-rose-400/32 flex items-center justify-between gap-2 text-left transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
                 >
                   <span className="flex items-center gap-2 min-w-0">
-                    <span className="h-7 w-7 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 flex items-center justify-center shrink-0">
+                    <span className="h-7 w-7 rounded-xl bg-rose-500/14 border border-rose-400/26 text-rose-300 flex items-center justify-center shrink-0">
                       <Zap className="h-3.5 w-3.5" aria-hidden="true" />
                     </span>
                     <span className="min-w-0">
@@ -2037,7 +2045,7 @@ export default function SupplementReminderApp() {
                       </span>
                     </span>
                   </span>
-                  <span className="text-[11px] font-semibold text-emerald-300 bg-emerald-500/12 border border-emerald-400/25 px-2.5 py-1 rounded-xl shrink-0 whitespace-nowrap">
+                  <span className="text-[11px] font-semibold text-rose-200/95 shrink-0 whitespace-nowrap">
                     + Log
                   </span>
                 </button>
@@ -2060,13 +2068,15 @@ export default function SupplementReminderApp() {
               >
                 <HoverActionMenu
                   menuLabel="Plan Hovermenü"
-                  headerTitle="Plan & Einnahme"
+                  headerTitle="Plan · Einnahme & Chronobiologie"
+                  contextInfo={menuHoverContexts.categories.plan}
                   position="below"
                   align="left"
                   actions={[
                     {
                       id: 'tab-plan-supps',
                       label: 'Heutiger Einnahmeplan',
+                      description: 'Präparate nach Tageszeit gruppiert',
                       meta: `${todaysSupplements.length}`,
                       icon: Pill,
                       accent: 'emerald',
@@ -2078,8 +2088,9 @@ export default function SupplementReminderApp() {
                         supplementViewMode === 'cards'
                           ? 'Zur Listenansicht wechseln'
                           : 'Zur Kartenansicht wechseln',
+                      description: 'Kompakte Zeilen oder Detail-Karten',
                       icon: supplementViewMode === 'cards' ? List : LayoutGrid,
-                      accent: 'cyan',
+                      accent: 'emerald',
                       onSelect: () => {
                         setSupplementViewMode((prev) => (prev === 'cards' ? 'list' : 'cards'));
                         setTodayTab('plan');
@@ -2087,14 +2098,16 @@ export default function SupplementReminderApp() {
                     },
                     {
                       id: 'tab-plan-timeline',
-                      label: 'Einnahme-Timeline',
+                      label: 'Tages-Timeline öffnen',
+                      description: 'Chronologischer Gesamtverlauf',
                       icon: CalendarClock,
-                      accent: 'cyan',
+                      accent: 'sky',
                       onSelect: () => setActiveTab('schedule'),
                     },
                     {
                       id: 'tab-plan-scan',
                       label: 'Supplement scannen',
+                      description: 'Dual-Foto KI-Zeitplan-Check',
                       icon: Camera,
                       accent: 'emerald',
                       onSelect: () => setScanModalOpen(true),
@@ -2106,42 +2119,58 @@ export default function SupplementReminderApp() {
                     role="tab"
                     aria-selected={effectiveTodayTab === 'plan'}
                     onClick={() => setTodayTab('plan')}
-                    className={`w-full min-h-[44px] ${
+                    className={`relative w-full min-h-[46px] ${
                       visibleOverviewTabs.length === 5
                         ? 'px-1 py-1.5 flex-col gap-0.5 text-[10px]'
                         : 'px-1.5 flex-row gap-1 text-[11px]'
                     } rounded-xl font-semibold flex items-center justify-center transition-all whitespace-nowrap ${
                       effectiveTodayTab === 'plan'
-                        ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                        : 'text-slate-300 hover:text-white'
+                        ? CATEGORY_THEMES.plan.tabActiveClass
+                        : 'border border-transparent text-slate-300 hover:text-white hover:bg-white/[0.04]'
                     }`}
                   >
-                    <Pill className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <Pill
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        effectiveTodayTab === 'plan'
+                          ? 'text-emerald-300'
+                          : CATEGORY_THEMES.plan.tabInactiveIconClass
+                      }`}
+                      aria-hidden="true"
+                    />
                     <span>Plan</span>
+                    {effectiveTodayTab === 'plan' && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute bottom-1 left-1/2 -translate-x-1/2 h-0.5 w-5 rounded-full ${CATEGORY_THEMES.plan.tabIndicatorClass}`}
+                      />
+                    )}
                   </button>
                 </HoverActionMenu>
 
                 {visibleOverviewTabs.includes('body') && (
                 <HoverActionMenu
                   menuLabel="Körper Hovermenü"
-                  headerTitle="Körper & Balance"
+                  headerTitle="Körper · Gewicht & Fasten"
+                  contextInfo={menuHoverContexts.categories.body}
                   position="below"
-                  align="center"
+                  align="left"
                   actions={[
                     {
                       id: 'tab-body-weight',
-                      label: 'Gewichtskontrolle',
+                      label: 'Gewicht & BMI',
+                      description: 'Tagesgewicht & 7-Tage-Trend',
                       meta:
                         weightStats.latestWeightKg !== null
                           ? `${formatWeightKgDE(weightStats.latestWeightKg)} kg`
                           : undefined,
                       icon: Scale,
-                      accent: 'emerald',
+                      accent: 'amber',
                       onSelect: () => setTodayTab('body'),
                     },
                     {
                       id: 'tab-body-fasting',
-                      label: 'Fasten-Tage',
+                      label: 'Fasten-Protokoll',
+                      description: '16:8, 18:6 & Autophagie-Phasen',
                       meta: fastingDays[todayKey]?.protocol ?? 'Offen',
                       icon: Flame,
                       accent: 'amber',
@@ -2149,9 +2178,10 @@ export default function SupplementReminderApp() {
                     },
                     {
                       id: 'tab-body-mood',
-                      label: 'Tagesende-Smiley',
+                      label: 'Tagesende-Befinden',
+                      description: 'Abend-Check-in mit Notiz',
                       icon: Smile,
-                      accent: 'cyan',
+                      accent: 'amber',
                       onSelect: () => setTodayTab('body'),
                     },
                   ]}
@@ -2161,18 +2191,31 @@ export default function SupplementReminderApp() {
                     role="tab"
                     aria-selected={effectiveTodayTab === 'body'}
                     onClick={() => setTodayTab('body')}
-                    className={`w-full min-h-[44px] ${
+                    className={`relative w-full min-h-[46px] ${
                       visibleOverviewTabs.length === 5
                         ? 'px-1 py-1.5 flex-col gap-0.5 text-[10px]'
                         : 'px-1.5 flex-row gap-1 text-[11px]'
                     } rounded-xl font-semibold flex items-center justify-center transition-all whitespace-nowrap ${
                       effectiveTodayTab === 'body'
-                        ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                        : 'text-slate-300 hover:text-white'
+                        ? CATEGORY_THEMES.body.tabActiveClass
+                        : 'border border-transparent text-slate-300 hover:text-white hover:bg-white/[0.04]'
                     }`}
                   >
-                    <Scale className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <Scale
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        effectiveTodayTab === 'body'
+                          ? 'text-amber-300'
+                          : CATEGORY_THEMES.body.tabInactiveIconClass
+                      }`}
+                      aria-hidden="true"
+                    />
                     <span>Körper</span>
+                    {effectiveTodayTab === 'body' && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute bottom-1 left-1/2 -translate-x-1/2 h-0.5 w-5 rounded-full ${CATEGORY_THEMES.body.tabIndicatorClass}`}
+                      />
+                    )}
                   </button>
                 </HoverActionMenu>
                 )}
@@ -2180,15 +2223,17 @@ export default function SupplementReminderApp() {
                 {visibleOverviewTabs.includes('routines') && (
                 <HoverActionMenu
                   menuLabel="Routinen Hovermenü"
-                  headerTitle="Routinen & Sport"
+                  headerTitle="Routinen · Wasser & Sport"
+                  contextInfo={menuHoverContexts.categories.routines}
                   position="below"
                   align="center"
                   actions={[
                     {
                       id: 'tab-rout-water',
-                      label: 'Wasseraufnahme (+250 ml)',
+                      label: '+250 ml Wasser trinken',
+                      description: 'Direkt buchen & Hydration öffnen',
                       icon: Droplets,
-                      accent: 'cyan',
+                      accent: 'sky',
                       onSelect: () => {
                         handleAddWater(250, 'Glas Wasser');
                         setTodayTab('routines');
@@ -2197,17 +2242,19 @@ export default function SupplementReminderApp() {
                     {
                       id: 'tab-rout-morning',
                       label: 'Morgenroutinen',
+                      description: 'Tageslicht, Atmung & Kälte',
                       meta: `${Object.keys(routinesCompletedToday).length}/${routines.length}`,
                       icon: Sunrise,
-                      accent: 'amber',
+                      accent: 'sky',
                       onSelect: () => setTodayTab('routines'),
                     },
                     {
                       id: 'tab-rout-sport',
                       label: 'Sport & Training',
+                      description: 'Einheiten & Trink-Zuschlag',
                       meta: `${sportSessions.length}`,
                       icon: Dumbbell,
-                      accent: 'emerald',
+                      accent: 'sky',
                       onSelect: () => setTodayTab('routines'),
                     },
                   ]}
@@ -2217,18 +2264,31 @@ export default function SupplementReminderApp() {
                     role="tab"
                     aria-selected={effectiveTodayTab === 'routines'}
                     onClick={() => setTodayTab('routines')}
-                    className={`w-full min-h-[44px] ${
+                    className={`relative w-full min-h-[46px] ${
                       visibleOverviewTabs.length === 5
                         ? 'px-1 py-1.5 flex-col gap-0.5 text-[10px]'
                         : 'px-1.5 flex-row gap-1 text-[11px]'
                     } rounded-xl font-semibold flex items-center justify-center transition-all whitespace-nowrap ${
                       effectiveTodayTab === 'routines'
-                        ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                        : 'text-slate-300 hover:text-white'
+                        ? CATEGORY_THEMES.routines.tabActiveClass
+                        : 'border border-transparent text-slate-300 hover:text-white hover:bg-white/[0.04]'
                     }`}
                   >
-                    <Dumbbell className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <Dumbbell
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        effectiveTodayTab === 'routines'
+                          ? 'text-sky-300'
+                          : CATEGORY_THEMES.routines.tabInactiveIconClass
+                      }`}
+                      aria-hidden="true"
+                    />
                     <span>Routinen</span>
+                    {effectiveTodayTab === 'routines' && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute bottom-1 left-1/2 -translate-x-1/2 h-0.5 w-5 rounded-full ${CATEGORY_THEMES.routines.tabIndicatorClass}`}
+                      />
+                    )}
                   </button>
                 </HoverActionMenu>
                 )}
@@ -2236,27 +2296,39 @@ export default function SupplementReminderApp() {
                 {visibleOverviewTabs.includes('vitals') && (
                 <HoverActionMenu
                   menuLabel="Vital Hovermenü"
-                  headerTitle="Vital & Labor"
+                  headerTitle="Vital · Biometrie & Labor"
+                  contextInfo={menuHoverContexts.categories.vitals}
                   position="below"
                   align="right"
                   actions={[
                     {
                       id: 'tab-vit-health',
                       label: 'Google Health & Xiaomi',
+                      description: 'Blutdruck, Schlaf, SpO2 & Puls',
                       icon: Activity,
-                      accent: 'cyan',
+                      accent: 'rose',
                       onSelect: () => setHealthImportModalOpen(true),
                     },
                     {
                       id: 'tab-vit-blood',
                       label: 'Blutwerte-Foto scannen',
+                      description: 'Vitamin D, Ferritin, Mg & B12',
                       icon: TestTube2,
-                      accent: 'emerald',
+                      accent: 'rose',
                       onSelect: () => setBloodworkModalOpen(true),
+                    },
+                    {
+                      id: 'tab-vit-quicklog',
+                      label: 'Symptom-Schnellerfassung',
+                      description: 'Skala 0–10 ohne Tippen loggen',
+                      icon: Zap,
+                      accent: 'rose',
+                      onSelect: () => setQuickLogOpen(true),
                     },
                     {
                       id: 'tab-vit-analytics',
                       label: 'Auswertungen & Diagramme',
+                      description: 'Zeitreihen & Korrelationen',
                       icon: BarChart3,
                       accent: 'emerald',
                       onSelect: () => {
@@ -2271,18 +2343,31 @@ export default function SupplementReminderApp() {
                     role="tab"
                     aria-selected={effectiveTodayTab === 'vitals'}
                     onClick={() => setTodayTab('vitals')}
-                    className={`w-full min-h-[44px] ${
+                    className={`relative w-full min-h-[46px] ${
                       visibleOverviewTabs.length === 5
                         ? 'px-1 py-1.5 flex-col gap-0.5 text-[10px]'
                         : 'px-1.5 flex-row gap-1 text-[11px]'
                     } rounded-xl font-semibold flex items-center justify-center transition-all whitespace-nowrap ${
                       effectiveTodayTab === 'vitals'
-                        ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                        : 'text-slate-300 hover:text-white'
+                        ? CATEGORY_THEMES.vitals.tabActiveClass
+                        : 'border border-transparent text-slate-300 hover:text-white hover:bg-white/[0.04]'
                     }`}
                   >
-                    <Activity className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <Activity
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        effectiveTodayTab === 'vitals'
+                          ? 'text-rose-300'
+                          : CATEGORY_THEMES.vitals.tabInactiveIconClass
+                      }`}
+                      aria-hidden="true"
+                    />
                     <span>Vital</span>
+                    {effectiveTodayTab === 'vitals' && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute bottom-1 left-1/2 -translate-x-1/2 h-0.5 w-5 rounded-full ${CATEGORY_THEMES.vitals.tabIndicatorClass}`}
+                      />
+                    )}
                   </button>
                 </HoverActionMenu>
                 )}
@@ -2290,15 +2375,17 @@ export default function SupplementReminderApp() {
                 {visibleOverviewTabs.includes('reflection') && (
                 <HoverActionMenu
                   menuLabel="Reflexion Hovermenü"
-                  headerTitle="Reflexionsraum"
+                  headerTitle="Reflexion · Sprach- & Denkraum"
+                  contextInfo={menuHoverContexts.categories.reflection}
                   position="below"
                   align="right"
                   actions={[
                     {
                       id: 'tab-ref-walk',
-                      label: 'Gehen & Freie Assoziation',
+                      label: 'Freie Assoziation öffnen',
+                      description: 'Gehen, Diskret-Modus & Nachlese',
                       icon: Feather,
-                      accent: 'emerald',
+                      accent: 'indigo',
                       onSelect: () => setTodayTab('reflection'),
                     },
                   ]}
@@ -2308,18 +2395,31 @@ export default function SupplementReminderApp() {
                     role="tab"
                     aria-selected={effectiveTodayTab === 'reflection'}
                     onClick={() => setTodayTab('reflection')}
-                    className={`w-full min-h-[44px] ${
+                    className={`relative w-full min-h-[46px] ${
                       visibleOverviewTabs.length === 5
                         ? 'px-1 py-1.5 flex-col gap-0.5 text-[10px]'
                         : 'px-1.5 flex-row gap-1 text-[11px]'
                     } rounded-xl font-semibold flex items-center justify-center transition-all whitespace-nowrap ${
                       effectiveTodayTab === 'reflection'
-                        ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                        : 'text-slate-300 hover:text-white'
+                        ? CATEGORY_THEMES.reflection.tabActiveClass
+                        : 'border border-transparent text-slate-300 hover:text-white hover:bg-white/[0.04]'
                     }`}
                   >
-                    <Feather className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <Feather
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        effectiveTodayTab === 'reflection'
+                          ? 'text-indigo-300'
+                          : CATEGORY_THEMES.reflection.tabInactiveIconClass
+                      }`}
+                      aria-hidden="true"
+                    />
                     <span>Reflexion</span>
+                    {effectiveTodayTab === 'reflection' && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute bottom-1 left-1/2 -translate-x-1/2 h-0.5 w-5 rounded-full ${CATEGORY_THEMES.reflection.tabIndicatorClass}`}
+                      />
+                    )}
                   </button>
                 </HoverActionMenu>
                 )}
@@ -2329,6 +2429,30 @@ export default function SupplementReminderApp() {
               {/* TAB PANEL 1: PLAN (Timeline Strip + Supplements + Weekly Stats) */}
               {effectiveTodayTab === 'plan' && (
                 <div className="space-y-4">
+                  <div
+                    aria-label="Kategorie Plan Übersicht"
+                    className={`rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2.5 ${CATEGORY_THEMES.plan.bannerClass}`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`h-8 w-8 rounded-xl border flex items-center justify-center shrink-0 ${CATEGORY_THEMES.plan.bannerIconBoxClass}`}
+                      >
+                        <Pill className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className={`text-xs font-semibold ${CATEGORY_THEMES.plan.bannerKickerClass}`}>
+                          {CATEGORY_THEMES.plan.label}
+                        </p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {CATEGORY_THEMES.plan.subtitle}
+                        </p>
+                      </div>
+                    </div>
+                    <span className={`font-mono tabular-nums text-[11px] font-semibold shrink-0 ${CATEGORY_THEMES.plan.bannerMetaClass}`}>
+                      {progress.takenCount}/{todaysSupplements.length}
+                    </span>
+                  </div>
+
                   {visibilityPrefs.showCompactTimeline && (
                     <IntakeTimelineStrip
                       supplements={todaysSupplements}
@@ -2496,11 +2620,17 @@ export default function SupplementReminderApp() {
                       </div>
                     ) : (
                       <div className="space-y-4">
-                        {groupedBySlot.map(({ slot, items }) => (
+                        {groupedBySlot.map(({ slot, items }) => {
+                          const slotStyle = getSlotCircadianStyle(slot.id);
+                          return (
                           <div key={slot.id} className="space-y-2.5">
-                            <div className="flex items-center justify-between px-1 text-xs">
-                              <span className="font-medium text-slate-300">{slot.label}</span>
-                              <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                            <div
+                              className={`flex items-center justify-between px-1 pb-1.5 border-b text-xs ${slotStyle.dividerClass}`}
+                            >
+                              <span className={`font-semibold ${slotStyle.labelClass}`}>
+                                {slot.label}
+                              </span>
+                              <span className={`font-mono tabular-nums text-[11px] ${slotStyle.rangeClass}`}>
                                 {slot.windowRange}
                               </span>
                             </div>
@@ -2516,7 +2646,8 @@ export default function SupplementReminderApp() {
                               ))}
                             </div>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
 
@@ -2573,6 +2704,32 @@ export default function SupplementReminderApp() {
               {/* TAB PANEL 2: KÖRPER (Gewichtskontrolle + Fasten + Tagesende-Smiley) */}
               {effectiveTodayTab === 'body' && (
                 <div className="space-y-4">
+                  <div
+                    aria-label="Kategorie Körper Übersicht"
+                    className={`rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2.5 ${CATEGORY_THEMES.body.bannerClass}`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`h-8 w-8 rounded-xl border flex items-center justify-center shrink-0 ${CATEGORY_THEMES.body.bannerIconBoxClass}`}
+                      >
+                        <Scale className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className={`text-xs font-semibold ${CATEGORY_THEMES.body.bannerKickerClass}`}>
+                          {CATEGORY_THEMES.body.label}
+                        </p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {CATEGORY_THEMES.body.subtitle}
+                        </p>
+                      </div>
+                    </div>
+                    <span className={`font-mono tabular-nums text-[11px] font-semibold shrink-0 ${CATEGORY_THEMES.body.bannerMetaClass}`}>
+                      {weightStats.latestWeightKg !== null
+                        ? `${formatWeightKgDE(weightStats.latestWeightKg)} kg`
+                        : 'Balance'}
+                    </span>
+                  </div>
+
                   {visibilityPrefs.showWeightControl && (
                     <WeightControlCard
                       weightState={weightTracker}
@@ -2598,6 +2755,30 @@ export default function SupplementReminderApp() {
               {/* TAB PANEL 3: ROUTINEN (Wasseraufnahme + Morgenroutinen + Sport) */}
               {effectiveTodayTab === 'routines' && (
                 <div className="space-y-4">
+                  <div
+                    aria-label="Kategorie Routinen Übersicht"
+                    className={`rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2.5 ${CATEGORY_THEMES.routines.bannerClass}`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`h-8 w-8 rounded-xl border flex items-center justify-center shrink-0 ${CATEGORY_THEMES.routines.bannerIconBoxClass}`}
+                      >
+                        <Dumbbell className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className={`text-xs font-semibold ${CATEGORY_THEMES.routines.bannerKickerClass}`}>
+                          {CATEGORY_THEMES.routines.label}
+                        </p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {CATEGORY_THEMES.routines.subtitle}
+                        </p>
+                      </div>
+                    </div>
+                    <span className={`font-mono tabular-nums text-[11px] font-semibold shrink-0 ${CATEGORY_THEMES.routines.bannerMetaClass}`}>
+                      {water.intakeMl.toLocaleString('de-DE')} ml
+                    </span>
+                  </div>
+
                   {visibilityPrefs.showWaterTracker && (
                     <WaterIntakeCard
                       water={water}
@@ -2633,6 +2814,30 @@ export default function SupplementReminderApp() {
               {/* TAB PANEL 4: VITAL (Google Health / Xiaomi + Blutwerte-Foto + KI-Berater) */}
               {effectiveTodayTab === 'vitals' && (
                 <div className="space-y-4">
+                  <div
+                    aria-label="Kategorie Vital Übersicht"
+                    className={`rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2.5 ${CATEGORY_THEMES.vitals.bannerClass}`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`h-8 w-8 rounded-xl border flex items-center justify-center shrink-0 ${CATEGORY_THEMES.vitals.bannerIconBoxClass}`}
+                      >
+                        <Activity className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className={`text-xs font-semibold ${CATEGORY_THEMES.vitals.bannerKickerClass}`}>
+                          {CATEGORY_THEMES.vitals.label}
+                        </p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {CATEGORY_THEMES.vitals.subtitle}
+                        </p>
+                      </div>
+                    </div>
+                    <span className={`font-mono tabular-nums text-[11px] font-semibold shrink-0 ${CATEGORY_THEMES.vitals.bannerMetaClass}`}>
+                      {healthVitals ? `${healthVitals.heartRate.restingBpm} bpm` : 'Bereit'}
+                    </span>
+                  </div>
+
                   {visibilityPrefs.showHealthVitals && (
                     <HealthVitalsCard
                       vitals={healthVitals}
@@ -2647,11 +2852,11 @@ export default function SupplementReminderApp() {
                   {symptomLogs.length > 0 && (
                     <section
                       aria-label="Aktuelle Symptom- und Befindens-Logs"
-                      className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 space-y-3"
+                      className="rounded-[24px] bg-[#141220]/80 backdrop-blur-xl border border-rose-400/18 p-4 space-y-3"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div>
-                          <p className="text-[11px] font-medium text-cyan-300/90">
+                          <p className="text-[11px] font-medium text-rose-300/90">
                             Schnellerfassung · Verlauf
                           </p>
                           <h2 className="font-display text-sm font-semibold text-slate-100 mt-0.5">
@@ -2721,11 +2926,11 @@ export default function SupplementReminderApp() {
                   {visibilityPrefs.showBloodwork && (
                   <section
                     aria-label="Blutwerte per Foto"
-                    className="rounded-[24px] bg-[#0D1424]/75 backdrop-blur-xl border border-white/[0.1] p-4 shadow-[0_20px_42px_-18px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.1)] space-y-3"
+                    className="rounded-[24px] bg-[#141220]/80 backdrop-blur-xl border border-rose-400/18 p-4 shadow-[0_20px_42px_-18px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(254,205,211,0.08)] space-y-3"
                   >
                     <div className="flex items-start justify-between gap-2.5">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-300/90">
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-rose-300/90">
                           <TestTube2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                           <span>Laborbefund · KI-Scan</span>
                         </div>
@@ -2736,7 +2941,7 @@ export default function SupplementReminderApp() {
                       <button
                         type="button"
                         onClick={() => setBloodworkModalOpen(true)}
-                        className="min-h-[38px] px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-xs font-semibold text-emerald-200 flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+                        className="min-h-[38px] px-3 rounded-xl bg-rose-500/14 hover:bg-rose-500/22 border border-rose-400/30 text-xs font-semibold text-rose-200 flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors"
                       >
                         <Camera className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{bloodwork ? 'Neu scannen' : 'Foto scannen'}</span>
@@ -2803,14 +3008,42 @@ export default function SupplementReminderApp() {
 
               {/* TAB PANEL 5: REFLEXION (Psychoanalyse & Freie-Assoziation Sprachraum) */}
               {effectiveTodayTab === 'reflection' && (
-                <PsychoanalysisVoiceView
-                  session={psychoSession}
-                  elapsedSeconds={psychoElapsedSec}
-                  hapticsEnabled={settings.hapticsEnabled}
-                  onUpdateSession={setPsychoSession}
-                  onStartNewSession={handleStartNewPsychoSession}
-                  onMinimizeSession={handleMinimizePsychoSession}
-                />
+                <div className="space-y-3.5">
+                  <div
+                    aria-label="Kategorie Reflexion Übersicht"
+                    className={`rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2.5 ${CATEGORY_THEMES.reflection.bannerClass}`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`h-8 w-8 rounded-xl border flex items-center justify-center shrink-0 ${CATEGORY_THEMES.reflection.bannerIconBoxClass}`}
+                      >
+                        <Feather className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className={`text-xs font-semibold ${CATEGORY_THEMES.reflection.bannerKickerClass}`}>
+                          {CATEGORY_THEMES.reflection.label}
+                        </p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {CATEGORY_THEMES.reflection.subtitle}
+                        </p>
+                      </div>
+                    </div>
+                    <span className={`font-mono tabular-nums text-[11px] font-semibold shrink-0 ${CATEGORY_THEMES.reflection.bannerMetaClass}`}>
+                      {psychoSession.entries.length > 0
+                        ? `${psychoSession.entries.length} Notizen`
+                        : 'Ruhig'}
+                    </span>
+                  </div>
+
+                  <PsychoanalysisVoiceView
+                    session={psychoSession}
+                    elapsedSeconds={psychoElapsedSec}
+                    hapticsEnabled={settings.hapticsEnabled}
+                    onUpdateSession={setPsychoSession}
+                    onStartNewSession={handleStartNewPsychoSession}
+                    onMinimizeSession={handleMinimizePsychoSession}
+                  />
+                </div>
               )}
             </motion.div>
           )}
@@ -2822,8 +3055,22 @@ export default function SupplementReminderApp() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.18 }}
-              className="pt-1"
+              className="pt-1 space-y-4 pb-28"
             >
+              <GoogleCalendarSyncCard
+                dateKey={todayKey}
+                supplements={todaysSupplements}
+                takenToday={takenToday}
+                routines={visibilityPrefs.showMorningRoutines ? routines : []}
+                routinesCompletedToday={routinesCompletedToday}
+                sportSessions={visibilityPrefs.showSportPlanner ? sportSessions : []}
+                sportCompletedToday={sportCompletedToday}
+                leadTimeMinutes={settings.snoozeMinutes}
+                googleUserDisplay={
+                  firebaseUser?.displayName || firebaseUser?.email || null
+                }
+                onRequestGoogleSignIn={() => setFirebaseModalOpen(true)}
+              />
               <TimelineView
                 supplements={todaysSupplements}
                 takenToday={takenToday}
@@ -2848,8 +3095,22 @@ export default function SupplementReminderApp() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.18 }}
-              className="pt-1"
+              className="pt-1 space-y-4 pb-28"
             >
+              <GoogleCalendarSyncCard
+                dateKey={todayKey}
+                supplements={todaysSupplements}
+                takenToday={takenToday}
+                routines={visibilityPrefs.showMorningRoutines ? routines : []}
+                routinesCompletedToday={routinesCompletedToday}
+                sportSessions={visibilityPrefs.showSportPlanner ? sportSessions : []}
+                sportCompletedToday={sportCompletedToday}
+                leadTimeMinutes={settings.snoozeMinutes}
+                googleUserDisplay={
+                  firebaseUser?.displayName || firebaseUser?.email || null
+                }
+                onRequestGoogleSignIn={() => setFirebaseModalOpen(true)}
+              />
               <RemindersView
                 settings={settings}
                 supplements={sortedSupplements}
@@ -2876,8 +3137,49 @@ export default function SupplementReminderApp() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.18 }}
-              className="pt-1"
+              className="pt-1 space-y-3.5"
             >
+              {/* Bluetooth Fitband Card placed under Settings (removed from main page header) */}
+              <section
+                aria-label="Bluetooth Fitband Kopplung unter Einstellungen"
+                className="rounded-3xl bg-[#0D1424]/90 backdrop-blur-xl border border-cyan-400/25 p-3.5 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`h-9 w-9 rounded-2xl border flex items-center justify-center shrink-0 ${
+                      connectedFitband
+                        ? 'bg-emerald-500/16 border-emerald-400/35 text-emerald-300'
+                        : 'bg-cyan-500/14 border-cyan-400/28 text-cyan-300'
+                    }`}
+                  >
+                    {connectedFitband ? (
+                      <BluetoothConnected className="h-4.5 w-4.5" aria-hidden="true" />
+                    ) : (
+                      <Bluetooth className="h-4.5 w-4.5" aria-hidden="true" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-white truncate">
+                      {connectedFitband
+                        ? `Verbunden: ${connectedFitband.name}`
+                        : 'Bluetooth Fitband & Live-Puls'}
+                    </p>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      {liveFitbandReading
+                        ? `Live ${liveFitbandReading.bpm} bpm · HRV ${liveFitbandReading.hrvRmssdMs ?? '—'} ms`
+                        : 'Xiaomi Mi Band, Polar, Garmin & BLE-Sensoren koppeln'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBluetoothModalOpen(true)}
+                  className="min-h-[38px] px-3 rounded-xl bg-cyan-500/18 hover:bg-cyan-500/28 border border-cyan-400/35 text-xs font-semibold text-cyan-100 shrink-0 transition-colors"
+                >
+                  {connectedFitband ? 'Live-Puls' : 'Koppeln'}
+                </button>
+              </section>
+
               <SettingsView
                 initialSubTab={settingsSubTab}
                 todayKey={todayKey}
@@ -2916,6 +3218,9 @@ export default function SupplementReminderApp() {
                 onOpenBluetoothFitband={() => setBluetoothModalOpen(true)}
                 connectedFitbandName={connectedFitband?.name ?? null}
                 liveFitbandBpm={liveFitbandReading?.bpm ?? null}
+                onOpenAppIconBadge={() => setAppIconBadgeModalOpen(true)}
+                appIconBadgeEnabled={appIconBadgeEnabled}
+                appIconBadgeLabel={appBadgeState.iconBadgeLabel}
                 onOpenBackupTab={() => setActiveTab('reminders')}
                 onResetDemo={handleResetDemo}
               />
@@ -2978,21 +3283,88 @@ export default function SupplementReminderApp() {
         </AnimatePresence>
       </div>
 
-      {/* Floating Glassmorphism Bottom Navigation Bar (Thumb Zone, <= 15% viewport height) */}
+      {/* Floating Glassmorphism Bottom Navigation Bar with Calming LED Overall Daily Progress Bar */}
       <nav
         aria-label="Hauptnavigation"
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-30 px-3 pb-safe pt-2 bg-gradient-to-t from-[#070B14] via-[#070B14]/90 to-transparent"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-30 px-3 pb-safe pt-2 bg-gradient-to-t from-[#070B14] via-[#070B14]/92 to-transparent"
       >
-        <div className="pointer-events-auto mx-auto rounded-[26px] bg-[#0F172A]/88 backdrop-blur-2xl border border-white/[0.12] shadow-[0_18px_42px_-10px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.12)] px-1.5 py-1.5 grid grid-cols-[0.88fr_1fr_1.22fr_1fr_1.02fr] items-center gap-0.5">
+        <div className="pointer-events-auto mx-auto rounded-[26px] bg-[#0F172A]/90 backdrop-blur-2xl border border-white/[0.12] shadow-[0_18px_42px_-10px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.12)] px-2 pt-2 pb-1.5 space-y-1.5">
+          {/* Segmented LED Overall Daily Progress Bar (Gesamttagesverlauf in %) with Calming Breathing Animation */}
+          <div
+            role="progressbar"
+            aria-label={`Gesamttagesverlauf ${overallDayProgress.overallPercent} Prozent (${overallDayProgress.statusLabel})`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={overallDayProgress.overallPercent}
+            className="px-1.5"
+          >
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <span className="flex items-center gap-1.5 min-w-0">
+                <motion.span
+                  aria-hidden="true"
+                  animate={{ opacity: [0.45, 1, 0.45], scale: [0.96, 1.06, 0.96] }}
+                  transition={{ duration: 4.2, repeat: Infinity, ease: 'easeInOut' }}
+                  className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)] shrink-0"
+                />
+                <span className="text-[9.5px] font-medium tracking-wide text-slate-300 truncate">
+                  Tagesverlauf · {overallDayProgress.statusLabel}
+                </span>
+              </span>
+              <span className="font-mono tabular-nums text-[10px] font-bold text-emerald-300 shrink-0">
+                {overallDayProgress.overallPercent}%
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1" aria-hidden="true">
+              {Array.from({ length: overallDayProgress.totalSegments }).map((_, idx) => {
+                const isLit = idx < overallDayProgress.litSegments;
+                const isFrontier = idx === overallDayProgress.litSegments - 1;
+                return (
+                  <motion.span
+                    key={idx}
+                    animate={
+                      isLit
+                        ? {
+                            opacity: isFrontier ? [0.65, 1, 0.65] : [0.78, 0.98, 0.78],
+                          }
+                        : { opacity: 0.22 }
+                    }
+                    transition={
+                      isLit
+                        ? {
+                            duration: 4.5,
+                            repeat: Infinity,
+                            ease: 'easeInOut',
+                            delay: idx * 0.08,
+                          }
+                        : undefined
+                    }
+                    className={`flex-1 h-1.5 rounded-full transition-colors duration-500 ${
+                      isLit
+                        ? idx >= 14
+                          ? 'bg-cyan-400 shadow-[0_0_7px_rgba(34,211,238,0.65)]'
+                          : 'bg-emerald-400 shadow-[0_0_7px_rgba(52,211,153,0.6)]'
+                        : 'bg-slate-700/70'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-[0.88fr_1fr_1.22fr_1fr_1.02fr] items-center gap-0.5">
           <HoverActionMenu
             menuLabel="Heute Navigation Hovermenü"
-            headerTitle="Heute-Bereiche"
+            headerTitle="Heute · Hauptübersicht"
+            contextInfo={menuHoverContexts.bottomNav.today}
             position="above"
             align="left"
             actions={[
               {
                 id: 'nav-today-plan',
                 label: 'Plan & Supplements',
+                description: `${progress.takenCount}/${todaysSupplements.length} heute eingenommen`,
+                meta: `${progress.percentage}%`,
                 icon: Pill,
                 accent: 'emerald',
                 onSelect: () => {
@@ -3005,8 +3377,13 @@ export default function SupplementReminderApp() {
                     {
                       id: 'nav-today-body',
                       label: 'Körper & Balance',
+                      description: 'Gewicht, Fasten & Abend-Mood',
+                      meta:
+                        weightStats.latestWeightKg !== null
+                          ? `${formatWeightKgDE(weightStats.latestWeightKg)} kg`
+                          : undefined,
                       icon: Scale,
-                      accent: 'emerald' as const,
+                      accent: 'amber' as const,
                       onSelect: () => {
                         setActiveTab('today');
                         setTodayTab('body');
@@ -3019,8 +3396,10 @@ export default function SupplementReminderApp() {
                     {
                       id: 'nav-today-routines',
                       label: 'Routinen & Aktivität',
+                      description: 'Wasser, Morgenstart & Sport',
+                      meta: `${water.intakeMl.toLocaleString('de-DE')} ml`,
                       icon: Dumbbell,
-                      accent: 'cyan' as const,
+                      accent: 'sky' as const,
                       onSelect: () => {
                         setActiveTab('today');
                         setTodayTab('routines');
@@ -3033,11 +3412,27 @@ export default function SupplementReminderApp() {
                     {
                       id: 'nav-today-vitals',
                       label: 'Vital & Labor',
+                      description: 'Blutdruck, Symptome & Blutbild',
                       icon: Activity,
-                      accent: 'cyan' as const,
+                      accent: 'rose' as const,
                       onSelect: () => {
                         setActiveTab('today');
                         setTodayTab('vitals');
+                      },
+                    },
+                  ]
+                : []),
+              ...(visibleOverviewTabs.includes('reflection')
+                ? [
+                    {
+                      id: 'nav-today-reflection',
+                      label: 'Reflexion & Sprachraum',
+                      description: 'Freie Assoziation unterwegs',
+                      icon: Feather,
+                      accent: 'indigo' as const,
+                      onSelect: () => {
+                        setActiveTab('today');
+                        setTodayTab('reflection');
                       },
                     },
                   ]
@@ -3062,19 +3457,22 @@ export default function SupplementReminderApp() {
           <HoverActionMenu
             menuLabel="Timeline Navigation Hovermenü"
             headerTitle="Tages-Timeline"
+            contextInfo={menuHoverContexts.bottomNav.schedule}
             position="above"
-            align="center"
+            align="left"
             actions={[
               {
                 id: 'nav-tl-all',
-                label: 'Alle Tagespunkte',
+                label: 'Gesamte Tages-Timeline',
+                description: 'Supplements, Routinen & Sport nach Uhrzeit',
                 icon: CalendarClock,
-                accent: 'cyan',
+                accent: 'sky',
                 onSelect: () => setActiveTab('schedule'),
               },
               {
                 id: 'nav-tl-sport',
-                label: 'Sport & Einnahme',
+                label: 'Sport- & Einnahmefenster',
+                description: 'Synergien & Mindestabstände prüfen',
                 icon: Dumbbell,
                 accent: 'emerald',
                 onSelect: () => setActiveTab('schedule'),
@@ -3098,20 +3496,23 @@ export default function SupplementReminderApp() {
 
           <HoverActionMenu
             menuLabel="Erinnerungen Navigation Hovermenü"
-            headerTitle="Erinnerungen & Cloud"
+            headerTitle="Erinnerungen & Backup"
+            contextInfo={menuHoverContexts.bottomNav.reminders}
             position="above"
             align="center"
             actions={[
               {
                 id: 'nav-rem-view',
                 label: 'Push, E-Mail & Haptik',
+                description: 'Ruhezeiten & Kanäle verwalten',
                 icon: Bell,
-                accent: 'cyan',
+                accent: 'sky',
                 onSelect: () => setActiveTab('reminders'),
               },
               {
                 id: 'nav-rem-push',
                 label: 'Test-Push auslösen',
+                description: 'Sofortige Banner-Vorschau testen',
                 icon: Bell,
                 accent: 'emerald',
                 onSelect: () => {
@@ -3121,8 +3522,9 @@ export default function SupplementReminderApp() {
               {
                 id: 'nav-rem-drive',
                 label: 'Google Drive Backup',
+                description: 'Cloud-Sicherung & Wiederherstellung',
                 icon: Cloud,
-                accent: 'cyan',
+                accent: 'sky',
                 onSelect: () => setActiveTab('reminders'),
               },
             ]}
@@ -3143,66 +3545,55 @@ export default function SupplementReminderApp() {
           </HoverActionMenu>
 
           <HoverActionMenu
-            menuLabel="Settings Navigation Hovermenü"
-            headerTitle="Einstellungen"
+            menuLabel="Kennzahlen Dashboard Hovermenü"
+            headerTitle="6-Kennzahlen & Charts"
+            contextInfo={{
+              summary: '6 frei wählbare Live-Kennzahlen & Diagramme',
+              detail: `${progress.percentage}% Quote · ${water.intakeMl} ml · ${weightStats.latestWeightKg ? `${formatWeightKgDE(weightStats.latestWeightKg)} kg` : 'Aktiv'}`,
+              badge: '6 Charts',
+              tone: 'sky',
+            }}
             position="above"
             align="right"
             actions={[
-              ...(visibilityPrefs.showAiAdvisor
-                ? [
-                    {
-                      id: 'nav-set-ai',
-                      label: 'KI-Berater Chat (4 Modelle)',
-                      icon: Bot,
-                      accent: 'emerald' as const,
-                      onSelect: () => {
-                        setSettingsSubTab('advisor');
-                        setActiveTab('settings');
-                      },
-                    },
-                  ]
-                : []),
               {
-                id: 'nav-set-analytics',
-                label: 'Auswertungen & Diagramme',
+                id: 'nav-kpi-focus',
+                label: '6-Werte-Dashboard fokussieren',
+                description: 'Kennzahlen-Kachel auf Hauptseite',
                 icon: BarChart3,
-                accent: 'cyan',
-                onSelect: () => {
-                  setSettingsSubTab('analytics');
-                  setActiveTab('settings');
-                },
+                accent: 'sky',
+                onSelect: () => handleFocusKpiDashboard(),
               },
               {
-                id: 'nav-set-edit',
-                label: 'Personalisieren & Bearbeiten',
+                id: 'nav-kpi-preset-balanced',
+                label: 'Preset: Bio-Balance (Standard)',
+                description: 'Einnahme, Gewicht, Wasser, Fasten, Puls',
                 icon: SlidersHorizontal,
-                accent: 'cyan',
-                onSelect: () => {
-                  setSettingsSubTab('edit');
-                  setActiveTab('settings');
-                },
-              },
-              ...(visibilityPrefs.showHealthVitals || visibilityPrefs.showBloodwork
-                ? [
-                    {
-                      id: 'nav-set-import',
-                      label: 'Import & Labor',
-                      icon: Activity,
-                      accent: 'cyan' as const,
-                      onSelect: () => {
-                        setSettingsSubTab('import');
-                        setActiveTab('settings');
-                      },
-                    },
-                  ]
-                : []),
-              {
-                id: 'nav-set-updates',
-                label: `Update · v${NEXT_UPCOMING_UPDATE.version}`,
-                icon: RefreshCw,
                 accent: 'emerald',
                 onSelect: () => {
-                  setSettingsSubTab('updates');
+                  handleApplyDashboardPreset(DASHBOARD_PRESETS.balanced.slots);
+                  handleFocusKpiDashboard();
+                },
+              },
+              {
+                id: 'nav-kpi-preset-vitals',
+                label: 'Preset: Kardiologie & Labor',
+                description: 'Blutdruck, Puls, SpO2, Schlaf, Labor',
+                icon: Activity,
+                accent: 'rose',
+                onSelect: () => {
+                  handleApplyDashboardPreset(DASHBOARD_PRESETS.vitals.slots);
+                  handleFocusKpiDashboard();
+                },
+              },
+              {
+                id: 'nav-kpi-full-charts',
+                label: 'Voll-Diagramme & 90T-Verlauf',
+                description: 'Detail-Auswertung öffnen',
+                icon: BarChart3,
+                accent: 'sky',
+                onSelect: () => {
+                  setSettingsSubTab('analytics');
                   setActiveTab('settings');
                 },
               },
@@ -3210,28 +3601,29 @@ export default function SupplementReminderApp() {
           >
             <button
               type="button"
-              onClick={() => setActiveTab('settings')}
-              aria-current={activeTab === 'settings' ? 'page' : undefined}
-              className={`w-full min-h-[48px] rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
-                activeTab === 'settings'
-                  ? 'bg-emerald-500/15 text-emerald-300'
+              onClick={handleFocusKpiDashboard}
+              className={`w-full min-h-[48px] rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+                kpiHighlighted
+                  ? 'bg-cyan-500/18 text-cyan-300'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Settings className="h-[18px] w-[18px]" aria-hidden="true" />
-              <span className="text-[10px] font-medium whitespace-nowrap">Settings</span>
+              <BarChart3 className="h-[18px] w-[18px]" aria-hidden="true" />
+              <span className="text-[10px] font-medium whitespace-nowrap">Kennzahlen</span>
             </button>
           </HoverActionMenu>
 
           <HoverActionMenu
             menuLabel="Scannen Hovermenü"
-            headerTitle="Foto-Import"
+            headerTitle="KI-Foto-Scanner"
+            contextInfo={menuHoverContexts.bottomNav.scan}
             position="above"
             align="right"
             actions={[
               {
                 id: 'nav-scan-supp',
                 label: 'Supplement scannen',
+                description: 'Vorder- & Rückseite (Inhaltsstoffe)',
                 icon: Camera,
                 accent: 'emerald',
                 onSelect: () => setScanModalOpen(true),
@@ -3241,8 +3633,9 @@ export default function SupplementReminderApp() {
                     {
                       id: 'nav-scan-blood',
                       label: 'Blutwerte-Foto scannen',
+                      description: 'Laborbericht automatisch auswerten',
                       icon: TestTube2,
-                      accent: 'cyan' as const,
+                      accent: 'rose' as const,
                       onSelect: () => setBloodworkModalOpen(true),
                     },
                   ]
@@ -3261,6 +3654,7 @@ export default function SupplementReminderApp() {
               <span className="text-[10px] font-bold whitespace-nowrap">Scannen</span>
             </motion.button>
           </HoverActionMenu>
+          </div>
         </div>
       </nav>
     </PhoneViewportShell>

@@ -290,12 +290,13 @@ export default function TimelineView({
 
                   {/* Entry Card */}
                   <div
-                    className={`rounded-[22px] border p-3.5 transition-colors ${
+                    tabIndex={0}
+                    className={`group rounded-[22px] border p-3.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60 ${
                       entry.completed
                         ? 'bg-emerald-500/[0.08] border-emerald-400/25'
                         : entry.status === 'due_now'
                           ? 'bg-[#0F172A]/85 border-cyan-400/35 shadow-[0_12px_28px_-14px_rgba(6,182,212,0.35)]'
-                          : 'bg-[#0D1424]/75 border-white/[0.09]'
+                          : 'bg-[#0D1424]/75 border-white/[0.09] hover:border-cyan-400/25'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2.5">
@@ -330,9 +331,13 @@ export default function TimelineView({
                           {entry.title}
                         </h2>
 
-                        <p className="text-xs text-slate-400 mt-0.5 truncate">
-                          {entry.subtitle}
-                        </p>
+                        <div className="grid grid-rows-[0fr] opacity-0 group-hover:grid-rows-[1fr] group-hover:opacity-100 group-focus-within:grid-rows-[1fr] group-focus-within:opacity-100 transition-all duration-300 ease-out">
+                          <div className="overflow-hidden">
+                            <p className="text-xs text-slate-300/90 pt-0.5 truncate font-mono tabular-nums">
+                              {entry.subtitle}
+                            </p>
+                          </div>
+                        </div>
 
                         {entry.conflictNotice && (
                           <p className="mt-1.5 text-[11px] text-amber-300/90 flex items-center gap-1.5">
