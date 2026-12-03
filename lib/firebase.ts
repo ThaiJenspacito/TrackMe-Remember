@@ -70,6 +70,7 @@ export function handleFirestoreError(
 let connectionCheckStarted = false;
 
 export async function testFirestoreConnection(): Promise<boolean> {
+  if (typeof window === 'undefined') return true;
   if (connectionCheckStarted) return true;
   connectionCheckStarted = true;
   try {

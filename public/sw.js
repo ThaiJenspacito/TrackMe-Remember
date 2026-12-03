@@ -1,6 +1,5 @@
-const CACHE_NAME = 'health-planner-v1';
-const OFFLINE_ASSETS = [
-  '/',
+const CACHE_NAME = 'health-planner-v2';
+const STATIC_PWA_ASSETS = [
   '/manifest.webmanifest',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
@@ -8,12 +7,13 @@ const OFFLINE_ASSETS = [
   '/apple-touch-icon.png',
   '/icon.svg',
 ];
+const STATIC_ASSET_SET = new Set(STATIC_PWA_ASSETS);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(OFFLINE_ASSETS))
+      .then((cache) => cache.addAll(STATIC_PWA_ASSETS))
       .catch(() => undefined)
       .then(() => self.skipWaiting())
   );
@@ -40,40 +40,40 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/')) return;
 
-  // Network-first for navigations with cached fallback
-  if (request.mode === 'navigate') {
+  // NEVER intercept Next.js runtime/build chunks, API routes, or proxy auth checks.
+  // Caching /_next/static/chunks/* causes stale JS vs fresh HTML client exceptions.
+  if (
+    url.pathname.startsWith('/_next/') ||
+    url.pathname.startsWith('/__nextjs') ||
+    url.pathname.startsWith('/__cookie_check') ||
+    url.pathname.startsWith('/api/')
+  ) {
+    return;
+  }
+
+  // Only cache explicitly whitelisted static PWA icon/manifest assets
+  if (STATIC_ASSET_SET.has(url.pathname)) {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
-          }
-          return response;
-        })
-        .catch(() =>
-          caches.match(request).then((cached) => cached || caches.match('/'))
-        )
+      caches.match(request).then((cached) => {
+        const networkFetch = fetch(request)
+          .then((response) => {
+            if (response.ok && response.type === 'basic') {
+              const copy = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
+            }
+            return response;
+          })
+          .catch(() => cached);
+
+        return cached || networkFetch;
+      })
     );
     return;
   }
 
-  // Stale-while-revalidate for static assets
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((response) => {
-          if (response.ok && response.type === 'basic') {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
-          }
-          return response;
-        })
-        .catch(() => cached);
-
-      return cached || networkFetch;
-    })
-  );
+  // Always prefer live network for navigations; never serve stale JS/CSS
+  if (request.mode === 'navigate') {
+    event.respondWith(fetch(request));
+  }
 });
