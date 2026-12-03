@@ -1,0 +1,419 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string && dateKey.size() == 10 && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 128));
+    }
+
+    function isBoundedWeekdayList(arr) {
+      return arr is list
+        && arr.size() <= 7
+        && (arr.size() == 0 || (arr[0] is number && arr[0] >= 0 && arr[0] <= 6));
+    }
+
+    function hasParentUserGate(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Synchronized with firebase-blueprint.json)
+    // =========================================================================
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupplementRecord(data, userId, supplementId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'brand', 'dosage', 'form',
+          'recommendedTime', 'slot', 'ingredients', 'rationale',
+          'reminderEnabled', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'brand', 'dosage', 'form',
+          'recommendedTime', 'slot', 'ingredients', 'rationale',
+          'reminderEnabled', 'daysOfWeek', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == supplementId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.brand is string && data.brand.size() <= 80
+        && data.dosage is string && data.dosage.size() <= 120
+        && data.form in ['Kapsel', 'Tablette', 'Tropfen', 'Pulver', 'Softgel']
+        && data.recommendedTime is string
+        && data.recommendedTime.size() == 5
+        && data.recommendedTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && data.slot in ['morning_fasted', 'breakfast', 'lunch', 'afternoon', 'dinner', 'before_sleep']
+        && isBoundedStringList(data.ingredients, 15)
+        && data.rationale is string && data.rationale.size() <= 600
+        && data.reminderEnabled is bool
+        && (!('daysOfWeek' in data) || isBoundedWeekdayList(data.daysOfWeek))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyHealthLog(data, userId, dateKey) {
+      return data.keys().hasAll([
+          'dateKey', 'ownerId', 'takenCount', 'totalCount', 'takenIds',
+          'waterMl', 'waterGoalMl', 'routinesCompletedIds', 'sportCompletedIds',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'dateKey', 'ownerId', 'takenCount', 'totalCount', 'takenIds',
+          'waterMl', 'waterGoalMl', 'weightKg', 'fastingProtocol', 'mood',
+          'routinesCompletedIds', 'sportCompletedIds', 'createdAt', 'updatedAt'
+        ])
+        && isValidDateKey(data.dateKey)
+        && data.dateKey == dateKey
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.takenCount is number && data.takenCount >= 0 && data.takenCount <= 100
+        && data.totalCount is number && data.totalCount >= 0 && data.totalCount <= 100
+        && isBoundedStringList(data.takenIds, 50)
+        && data.waterMl is number && data.waterMl >= 0 && data.waterMl <= 20000
+        && data.waterGoalMl is number && data.waterGoalMl >= 500 && data.waterGoalMl <= 10000
+        && (!('weightKg' in data) || (data.weightKg is number && data.weightKg >= 20 && data.weightKg <= 350))
+        && (!('fastingProtocol' in data) || (data.fastingProtocol is string && data.fastingProtocol.size() <= 16))
+        && (!('mood' in data) || data.mood in ['good', 'neutral', 'low', ''])
+        && isBoundedStringList(data.routinesCompletedIds, 30)
+        && isBoundedStringList(data.sportCompletedIds, 30)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSymptomLogRecord(data, userId, logId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'recordedAt', 'backdateLabel', 'intensity',
+          'severityLabel', 'tags', 'note', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'recordedAt', 'backdateLabel', 'intensity',
+          'severityLabel', 'tags', 'note', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == logId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.recordedAt is string && data.recordedAt.size() >= 1 && data.recordedAt.size() <= 40
+        && data.backdateLabel is string && data.backdateLabel.size() >= 1 && data.backdateLabel.size() <= 60
+        && data.intensity is number && data.intensity >= 0 && data.intensity <= 10
+        && data.severityLabel is string && data.severityLabel.size() >= 1 && data.severityLabel.size() <= 40
+        && isBoundedStringList(data.tags, 10)
+        && data.note is string && data.note.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHealthProfileState(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'platformStyle', 'hapticsEnabled', 'waterGoalMl',
+          'weightGoalKg', 'bodyHeightCm', 'supplementViewMode', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'platformStyle', 'hapticsEnabled', 'waterGoalMl',
+          'weightGoalKg', 'bodyHeightCm', 'supplementViewMode',
+          'latestSystolic', 'latestDiastolic', 'latestRestingBpm',
+          'latestSpo2Percent', 'latestSleepMinutes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.platformStyle in ['ios', 'android']
+        && data.hapticsEnabled is bool
+        && data.waterGoalMl is number && data.waterGoalMl >= 500 && data.waterGoalMl <= 10000
+        && data.weightGoalKg is number && data.weightGoalKg >= 20 && data.weightGoalKg <= 350
+        && data.bodyHeightCm is number && data.bodyHeightCm >= 100 && data.bodyHeightCm <= 250
+        && data.supplementViewMode in ['cards', 'list']
+        && (!('latestSystolic' in data) || (data.latestSystolic is number && data.latestSystolic >= 50 && data.latestSystolic <= 260))
+        && (!('latestDiastolic' in data) || (data.latestDiastolic is number && data.latestDiastolic >= 30 && data.latestDiastolic <= 160))
+        && (!('latestRestingBpm' in data) || (data.latestRestingBpm is number && data.latestRestingBpm >= 30 && data.latestRestingBpm <= 220))
+        && (!('latestSpo2Percent' in data) || (data.latestSpo2Percent is number && data.latestSpo2Percent >= 50 && data.latestSpo2Percent <= 100))
+        && (!('latestSleepMinutes' in data) || (data.latestSleepMinutes is number && data.latestSleepMinutes >= 0 && data.latestSleepMinutes <= 1440))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReflectionSession(data, userId, sessionId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'status', 'entryCount', 'pauseCount',
+          'closingNote', 'motifTags', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'status', 'entryCount', 'pauseCount',
+          'closingNote', 'motifTags', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == sessionId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.status in ['active', 'closed']
+        && data.entryCount is number && data.entryCount >= 0 && data.entryCount <= 500
+        && data.pauseCount is number && data.pauseCount >= 0 && data.pauseCount <= 500
+        && data.closingNote is string && data.closingNote.size() <= 1000
+        && isBoundedStringList(data.motifTags, 10)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules (Evaluation Order: Auth -> Static Validation -> DB Gate)
+    // =========================================================================
+
+    match /users/{userId} {
+      allow list: if false;
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // Subcollection 1: Supplements
+      match /supplements/{supplementId} {
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(supplementId);
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(supplementId)
+          && isValidSupplementRecord(incoming(), userId, supplementId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUserGate(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(supplementId)
+          && isValidSupplementRecord(incoming(), userId, supplementId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action 1: Toggle reminder or weekday schedule
+            incoming().diff(existing()).affectedKeys().hasOnly(['reminderEnabled', 'daysOfWeek', 'updatedAt']) ||
+            // Action 2: Edit supplement details
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'brand', 'dosage', 'form', 'recommendedTime',
+              'slot', 'ingredients', 'rationale', 'reminderEnabled', 'daysOfWeek', 'updatedAt'
+            ])
+          )
+          && hasParentUserGate(userId);
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(supplementId)
+          && hasParentUserGate(userId);
+      }
+
+      // Subcollection 2: Daily Health Logs
+      match /dailyLogs/{dateKey} {
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow get: if isOwner(userId) && isValidId(userId) && isValidDateKey(dateKey);
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isValidDailyHealthLog(incoming(), userId, dateKey)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUserGate(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isValidDailyHealthLog(incoming(), userId, dateKey)
+          && incoming().dateKey == existing().dateKey
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action 1: Update supplement adherence
+            incoming().diff(existing()).affectedKeys().hasOnly(['takenCount', 'totalCount', 'takenIds', 'updatedAt']) ||
+            // Action 2: Update hydration, weight, fasting, mood, or routines/sport
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'takenCount', 'totalCount', 'takenIds', 'waterMl', 'waterGoalMl',
+              'weightKg', 'fastingProtocol', 'mood', 'routinesCompletedIds',
+              'sportCompletedIds', 'updatedAt'
+            ])
+          )
+          && hasParentUserGate(userId);
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDateKey(dateKey)
+          && hasParentUserGate(userId);
+      }
+
+      // Subcollection 3: Quick-Log Symptom Entries
+      match /symptomLogs/{logId} {
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(logId);
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(logId)
+          && isValidSymptomLogRecord(incoming(), userId, logId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUserGate(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(logId)
+          && isValidSymptomLogRecord(incoming(), userId, logId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'intensity', 'severityLabel', 'tags', 'note', 'updatedAt'
+          ])
+          && hasParentUserGate(userId);
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(logId)
+          && hasParentUserGate(userId);
+      }
+
+      // Subcollection 4: Health Profile & Latest Vitals Snapshot
+      match /healthProfile/{profileDocId} {
+        allow list: if false;
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(profileDocId);
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(profileDocId)
+          && profileDocId == 'state'
+          && isValidHealthProfileState(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUserGate(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(profileDocId)
+          && profileDocId == 'state'
+          && isValidHealthProfileState(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action 1: Update preferences and goals
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'platformStyle', 'hapticsEnabled', 'waterGoalMl',
+              'weightGoalKg', 'bodyHeightCm', 'supplementViewMode', 'updatedAt'
+            ]) ||
+            // Action 2: Sync latest vitals snapshot alongside preferences
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'platformStyle', 'hapticsEnabled', 'waterGoalMl',
+              'weightGoalKg', 'bodyHeightCm', 'supplementViewMode',
+              'latestSystolic', 'latestDiastolic', 'latestRestingBpm',
+              'latestSpo2Percent', 'latestSleepMinutes', 'updatedAt'
+            ])
+          )
+          && hasParentUserGate(userId);
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(profileDocId)
+          && hasParentUserGate(userId);
+      }
+
+      // Subcollection 5: Psychoanalysis Reflection Session Summaries (Terminal State Locked)
+      match /reflections/{sessionId} {
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(sessionId);
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isValidReflectionSession(incoming(), userId, sessionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUserGate(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isValidReflectionSession(incoming(), userId, sessionId)
+          && existing().status != 'closed'
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action 1: Update active reflection progress & motifs
+            (incoming().status == 'active'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'entryCount', 'pauseCount', 'motifTags', 'updatedAt'
+              ])) ||
+            // Action 2: Close session (terminal transition)
+            (incoming().status == 'closed'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'entryCount', 'pauseCount', 'closingNote', 'motifTags', 'updatedAt'
+              ]))
+          )
+          && hasParentUserGate(userId);
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && hasParentUserGate(userId);
+      }
+    }
+  }
+}

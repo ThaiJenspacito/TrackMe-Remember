@@ -1,0 +1,412 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Root master-gate document for an authenticated Health Planner user (PII-free).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "User display name shown in the app header/profile."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional avatar URL from Google Sign-In."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "SupplementRecord": {
+      "title": "SupplementRecord",
+      "description": "A user-owned supplement scheduled in Health Planner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "brand": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "dosage": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "form": {
+          "type": "string",
+          "enum": ["Kapsel", "Tablette", "Tropfen", "Pulver", "Softgel"]
+        },
+        "recommendedTime": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "slot": {
+          "type": "string",
+          "enum": ["morning_fasted", "breakfast", "lunch", "afternoon", "dinner", "before_sleep"]
+        },
+        "ingredients": {
+          "type": "array",
+          "description": "Bounded list of up to 15 active ingredient labels."
+        },
+        "rationale": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "reminderEnabled": {
+          "type": "boolean"
+        },
+        "daysOfWeek": {
+          "type": "array",
+          "description": "Optional bounded list of up to 7 weekday indices (0-6)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "brand",
+        "dosage",
+        "form",
+        "recommendedTime",
+        "slot",
+        "ingredients",
+        "rationale",
+        "reminderEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyHealthLog": {
+      "title": "DailyHealthLog",
+      "description": "Daily supplement adherence, hydration, weight, fasting, mood, and routine state keyed by YYYY-MM-DD.",
+      "type": "object",
+      "properties": {
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "takenCount": {
+          "type": "number"
+        },
+        "totalCount": {
+          "type": "number"
+        },
+        "takenIds": {
+          "type": "array",
+          "description": "Bounded list of up to 50 supplement IDs taken on this date."
+        },
+        "waterMl": {
+          "type": "number"
+        },
+        "waterGoalMl": {
+          "type": "number"
+        },
+        "weightKg": {
+          "type": "number"
+        },
+        "fastingProtocol": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "mood": {
+          "type": "string",
+          "enum": ["good", "neutral", "low", ""]
+        },
+        "routinesCompletedIds": {
+          "type": "array",
+          "description": "Bounded list of up to 30 completed morning routine IDs."
+        },
+        "sportCompletedIds": {
+          "type": "array",
+          "description": "Bounded list of up to 30 completed sport session IDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "dateKey",
+        "ownerId",
+        "takenCount",
+        "totalCount",
+        "takenIds",
+        "waterMl",
+        "waterGoalMl",
+        "routinesCompletedIds",
+        "sportCompletedIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SymptomLogRecord": {
+      "title": "SymptomLogRecord",
+      "description": "Quick-logged subjective symptom / wellbeing entry (0-10 scale).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recordedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "backdateLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "intensity": {
+          "type": "number"
+        },
+        "severityLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "tags": {
+          "type": "array",
+          "description": "Bounded list of up to 10 symptom/context chip tags."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "recordedAt",
+        "backdateLabel",
+        "intensity",
+        "severityLabel",
+        "tags",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HealthProfileState": {
+      "title": "HealthProfileState",
+      "description": "User preferences, body goals, and latest synced vitals snapshot.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "platformStyle": {
+          "type": "string",
+          "enum": ["ios", "android"]
+        },
+        "hapticsEnabled": {
+          "type": "boolean"
+        },
+        "waterGoalMl": {
+          "type": "number"
+        },
+        "weightGoalKg": {
+          "type": "number"
+        },
+        "bodyHeightCm": {
+          "type": "number"
+        },
+        "supplementViewMode": {
+          "type": "string",
+          "enum": ["cards", "list"]
+        },
+        "latestSystolic": {
+          "type": "number"
+        },
+        "latestDiastolic": {
+          "type": "number"
+        },
+        "latestRestingBpm": {
+          "type": "number"
+        },
+        "latestSpo2Percent": {
+          "type": "number"
+        },
+        "latestSleepMinutes": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "platformStyle",
+        "hapticsEnabled",
+        "waterGoalMl",
+        "weightGoalKg",
+        "bodyHeightCm",
+        "supplementViewMode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReflectionSessionSummary": {
+      "title": "ReflectionSessionSummary",
+      "description": "Psychoanalysis reflection session metadata with terminal state locking when closed.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "closed"]
+        },
+        "entryCount": {
+          "type": "number"
+        },
+        "pauseCount": {
+          "type": "number"
+        },
+        "closingNote": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "motifTags": {
+          "type": "array",
+          "description": "Bounded list of up to 10 psychoanalytic motif tags."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "status",
+        "entryCount",
+        "pauseCount",
+        "closingNote",
+        "motifTags",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Root master-gate document for each authenticated Health Planner user."
+    },
+    "/users/{userId}/supplements/{supplementId}": {
+      "schema": { "$ref": "#/entities/SupplementRecord" },
+      "description": "User's chronobiological supplement schedule items."
+    },
+    "/users/{userId}/dailyLogs/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyHealthLog" },
+      "description": "Daily intake adherence, hydration, fasting, mood, and body log per YYYY-MM-DD."
+    },
+    "/users/{userId}/symptomLogs/{logId}": {
+      "schema": { "$ref": "#/entities/SymptomLogRecord" },
+      "description": "Quick-logged subjective symptom and wellbeing entries."
+    },
+    "/users/{userId}/healthProfile/{profileDocId}": {
+      "schema": { "$ref": "#/entities/HealthProfileState" },
+      "description": "User preferences, body targets, and latest synced vitals snapshot."
+    },
+    "/users/{userId}/reflections/{sessionId}": {
+      "schema": { "$ref": "#/entities/ReflectionSessionSummary" },
+      "description": "Psychoanalysis reflection session summaries with terminal closed-state locking."
+    }
+  }
+}

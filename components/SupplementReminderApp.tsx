@@ -165,6 +165,18 @@ import PushBannerOverlay from './PushBannerOverlay';
 import EmailPreviewModal from './EmailPreviewModal';
 import PsychoanalysisVoiceView from './PsychoanalysisVoiceView';
 import QuickHealthLogSheet from './QuickHealthLogSheet';
+import FirebaseAccountModal from './FirebaseAccountModal';
+import { useFirebaseAuth } from './FirebaseProvider';
+import {
+  deleteSupplementFromCloud,
+  ensureUserMasterGate,
+  subscribeToUserCloudData,
+  upsertDailyLogToCloud,
+  upsertHealthProfileToCloud,
+  upsertReflectionSummaryToCloud,
+  upsertSupplementToCloud,
+  upsertSymptomLogToCloud,
+} from '@/lib/firebase-cloud-store';
 import {
   createInitialPsychoanalysisSession,
   formatSessionTimer,
@@ -263,8 +275,18 @@ export default function SupplementReminderApp() {
   const [psychoElapsedSec, setPsychoElapsedSec] = useState(0);
   const [symptomLogs, setSymptomLogs] = useState<SymptomLogEntry[]>([]);
   const [quickLogOpen, setQuickLogOpen] = useState(false);
+  const [firebaseModalOpen, setFirebaseModalOpen] = useState(false);
+  const [cloudSyncingNow, setCloudSyncingNow] = useState(false);
+  const [cloudSyncFeedback, setCloudSyncFeedback] = useState<string | null>(null);
   const [undoToast, setUndoToast] = useState<{ message: string; onUndo: () => void } | null>(null);
   const undoTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const {
+    user: firebaseUser,
+    authReady: firebaseAuthReady,
+    setSyncStatus: setFirebaseSyncStatus,
+    setLastSyncedAt: setFirebaseLastSyncedAt,
+  } = useFirebaseAuth();
 
   const todayKey = useMemo(() => getTodayDateKey(), []);
 
@@ -624,6 +646,30 @@ export default function SupplementReminderApp() {
       fitbandSessionRef.current = null;
     };
   }, []);
+
+  // Live Firestore subscriptions: attach ONLY when Firebase Auth is ready and user is signed in
+  useEffect(() => {
+    if (!firebaseAuthReady || !firebaseUser) return;
+    const unsubscribe = subscribeToUserCloudData(firebaseUser.uid, {
+      onSupplements: (cloudItems) => {
+        if (cloudItems.length > 0) {
+          setSupplements(cloudItems);
+        }
+      },
+      onSymptomLogs: (cloudLogs) => {
+        if (cloudLogs.length > 0) {
+          setSymptomLogs(cloudLogs);
+        }
+      },
+      onError: (err) => {
+        setFirebaseSyncStatus('error');
+        setCloudSyncFeedback(`Cloud-Sync Hinweis: ${err.message}`);
+      },
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [firebaseAuthReady, firebaseUser, setFirebaseSyncStatus]);
 
   const sortedSupplements = useMemo(
     () => sortSupplementsChronologically(supplements),
@@ -1289,6 +1335,102 @@ export default function SupplementReminderApp() {
     setTodayTab('plan');
   };
 
+  const handleSyncAllToFirebase = async () => {
+    if (!firebaseUser) return;
+    setCloudSyncingNow(true);
+    setCloudSyncFeedback(null);
+    setFirebaseSyncStatus('syncing');
+    try {
+      await ensureUserMasterGate(firebaseUser);
+      const uid = firebaseUser.uid;
+
+      await Promise.all([
+        ...supplements.map((item) => upsertSupplementToCloud(uid, item)),
+        upsertDailyLogToCloud({
+          uid,
+          dateKey: todayKey,
+          takenIds: Object.keys(takenToday),
+          totalCount: todaysSupplements.length,
+          waterMl: water.intakeMl,
+          waterGoalMl: water.goalMl,
+          weightKg: weightStats.latestWeightKg,
+          fastingProtocol: fastingDays[todayKey]?.protocol ?? null,
+          mood: moodHistory[todayKey]?.mood ?? null,
+          routinesCompletedIds: Object.keys(routinesCompletedToday),
+          sportCompletedIds: Object.keys(sportCompletedToday),
+        }),
+        upsertHealthProfileToCloud({
+          uid,
+          platformStyle: settings.platformStyle,
+          hapticsEnabled: settings.hapticsEnabled,
+          waterGoalMl: water.goalMl,
+          weightGoalKg: weightTracker.goalKg,
+          bodyHeightCm: weightTracker.heightCm,
+          supplementViewMode,
+          healthVitals,
+        }),
+        ...symptomLogs.slice(0, 15).map((entry) => upsertSymptomLogToCloud(uid, entry)),
+        ...(psychoSession.entries.length > 0
+          ? [upsertReflectionSummaryToCloud(uid, psychoSession)]
+          : []),
+      ]);
+
+      const nowIso = new Date().toISOString();
+      setFirebaseSyncStatus('synced');
+      setFirebaseLastSyncedAt(nowIso);
+      setCloudSyncFeedback('Alle Daten wurden sicher mit Firestore synchronisiert.');
+      triggerHapticFeedback('supplement_taken', { enabled: settings.hapticsEnabled });
+    } catch (err) {
+      setFirebaseSyncStatus('error');
+      setCloudSyncFeedback(
+        err instanceof Error
+          ? `Synchronisierung fehlgeschlagen: ${err.message}`
+          : 'Synchronisierung fehlgeschlagen.'
+      );
+    } finally {
+      setCloudSyncingNow(false);
+    }
+  };
+
+  // Sync new/deleted supplements and quick-logged symptoms automatically when signed in
+  const handleAddSupplementWithCloud = (item: SupplementItem) => {
+    handleAddSupplement(item);
+    if (firebaseUser?.emailVerified) {
+      void ensureUserMasterGate(firebaseUser)
+        .then(() => upsertSupplementToCloud(firebaseUser.uid, item))
+        .then(() => {
+          setFirebaseSyncStatus('synced');
+          setFirebaseLastSyncedAt(new Date().toISOString());
+        })
+        .catch(() => setFirebaseSyncStatus('error'));
+    }
+  };
+
+  const handleDeleteSupplementWithCloud = (id: string) => {
+    handleDeleteSupplement(id);
+    if (firebaseUser?.emailVerified) {
+      void deleteSupplementFromCloud(firebaseUser.uid, id)
+        .then(() => {
+          setFirebaseSyncStatus('synced');
+          setFirebaseLastSyncedAt(new Date().toISOString());
+        })
+        .catch(() => setFirebaseSyncStatus('error'));
+    }
+  };
+
+  const handleQuickLogSymptomWithCloud = (entry: SymptomLogEntry) => {
+    handleQuickLogSymptom(entry);
+    if (firebaseUser?.emailVerified) {
+      void ensureUserMasterGate(firebaseUser)
+        .then(() => upsertSymptomLogToCloud(firebaseUser.uid, entry))
+        .then(() => {
+          setFirebaseSyncStatus('synced');
+          setFirebaseLastSyncedAt(new Date().toISOString());
+        })
+        .catch(() => setFirebaseSyncStatus('error'));
+    }
+  };
+
   return (
     <HoverMenuEnabledContext.Provider value={visibilityPrefs.showHoverMenus}>
     <PhoneViewportShell
@@ -1319,7 +1461,7 @@ export default function SupplementReminderApp() {
             open={scanModalOpen}
             onClose={() => setScanModalOpen(false)}
             existingSupplements={sortedSupplements}
-            onAddSupplement={handleAddSupplement}
+            onAddSupplement={handleAddSupplementWithCloud}
           />
           <EmailPreviewModal
             open={emailModalOpen}
@@ -1382,10 +1524,17 @@ export default function SupplementReminderApp() {
             defaultSystolic={healthVitals?.bloodPressure.systolic ?? 120}
             defaultDiastolic={healthVitals?.bloodPressure.diastolic ?? 78}
             defaultPulseBpm={liveFitbandReading?.bpm ?? healthVitals?.heartRate.restingBpm ?? 64}
-            onSaveSymptom={handleQuickLogSymptom}
+            onSaveSymptom={handleQuickLogSymptomWithCloud}
             onSaveBloodPressure={handleQuickLogBloodPressure}
             onSaveWater={handleQuickLogWater}
             onSaveWeight={handleQuickLogWeight}
+          />
+          <FirebaseAccountModal
+            open={firebaseModalOpen}
+            onClose={() => setFirebaseModalOpen(false)}
+            onSyncNow={handleSyncAllToFirebase}
+            syncingNow={cloudSyncingNow}
+            syncFeedback={cloudSyncFeedback}
           />
         </>
       }
@@ -1528,10 +1677,19 @@ export default function SupplementReminderApp() {
 
                   <HoverActionMenu
                     menuLabel="Cloud & Backup Schnellmenü"
-                    headerTitle="Datensicherung"
+                    headerTitle="Cloud & Konto"
                     position="below"
                     align="right"
                     actions={[
+                      {
+                        id: 'hdr-firebase',
+                        label: firebaseUser
+                          ? `Firebase aktiv (${firebaseUser.displayName || 'Konto'})`
+                          : 'Firebase Cloud-Login (Google)',
+                        icon: Cloud,
+                        accent: 'emerald',
+                        onSelect: () => setFirebaseModalOpen(true),
+                      },
                       {
                         id: 'hdr-drive',
                         label: 'Google Drive Backup',
@@ -1552,11 +1710,25 @@ export default function SupplementReminderApp() {
                   >
                     <button
                       type="button"
-                      onClick={() => setActiveTab('reminders')}
-                      aria-label="Google Drive Backup und Erinnerungen öffnen"
-                      className="min-h-[44px] min-w-[44px] rounded-2xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] text-cyan-300 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                      onClick={() => setFirebaseModalOpen(true)}
+                      aria-label={
+                        firebaseUser
+                          ? `Firebase Cloud verbunden: ${firebaseUser.displayName || firebaseUser.email}`
+                          : 'Firebase Cloud-Login und Synchronisierung öffnen'
+                      }
+                      className={`relative min-h-[44px] min-w-[44px] rounded-2xl border flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                        firebaseUser
+                          ? 'bg-emerald-500/16 border-emerald-400/35 text-emerald-300 hover:bg-emerald-500/24'
+                          : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.09] text-cyan-300'
+                      }`}
                     >
                       <Cloud className="h-4.5 w-4.5" aria-hidden="true" />
+                      {firebaseUser && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#070B14]"
+                        />
+                      )}
                     </button>
                   </HoverActionMenu>
                 </div>
@@ -2314,7 +2486,7 @@ export default function SupplementReminderApp() {
                             item={item}
                             takenAt={takenToday[item.id]}
                             onToggleTaken={handleToggleTaken}
-                            onDelete={handleDeleteSupplement}
+                            onDelete={handleDeleteSupplementWithCloud}
                             onEdit={() => {
                               setSettingsSubTab('edit');
                               setActiveTab('settings');
@@ -2339,7 +2511,7 @@ export default function SupplementReminderApp() {
                                   item={item}
                                   takenAt={takenToday[item.id]}
                                   onToggleTaken={handleToggleTaken}
-                                  onDelete={handleDeleteSupplement}
+                                  onDelete={handleDeleteSupplementWithCloud}
                                 />
                               ))}
                             </div>
@@ -2733,7 +2905,7 @@ export default function SupplementReminderApp() {
                 onUpdateBodyHeight={handleUpdateBodyHeight}
                 onUpdateAppState={handleUpdateAppState}
                 onUpdateSupplement={handleUpdateSupplement}
-                onDeleteSupplement={handleDeleteSupplement}
+                onDeleteSupplement={handleDeleteSupplementWithCloud}
                 onUpdateRoutine={handleUpdateRoutine}
                 onDeleteRoutine={handleDeleteRoutine}
                 onUpdateSportSession={handleUpdateSportSession}
